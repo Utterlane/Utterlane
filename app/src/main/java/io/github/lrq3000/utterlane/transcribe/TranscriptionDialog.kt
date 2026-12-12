@@ -99,7 +99,9 @@ internal fun TranscriptionDialog(model: TranscriptionDialogModel, onClose: () ->
                             DialogAction(Icons.Outlined.Refresh, stringResource(R.string.dialog_retranscribe), "dialog_retranscribe",
                                 state.audio != null && !state.running && !busy, onClick = { modelMenu = true })
                              DropdownMenu(modelMenu, { modelMenu = false }) {
-                                 DropdownMenuItem(text = { Text(stringResource(R.string.dialog_same_model)) }, onClick = { modelMenu = false; model.enqueueRetry(onQueued = openRetry) })
+                                  if (model.canRetryWithSameModel()) {
+                                      DropdownMenuItem(text = { Text(stringResource(R.string.dialog_same_model)) }, onClick = { modelMenu = false; model.enqueueRetry(onQueued = openRetry) })
+                                  }
                                  if (model.canRetryWithCurrentModel(selectedModel.id)) {
                                      DropdownMenuItem(text = { Text(stringResource(R.string.dialog_current_model)) }, onClick = {
                                          modelMenu = false

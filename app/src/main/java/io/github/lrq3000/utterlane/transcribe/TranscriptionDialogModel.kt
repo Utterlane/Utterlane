@@ -64,6 +64,8 @@ class TranscriptionDialogModel(private val app: UtterlaneApp, val input: DialogI
     @Volatile private var mustDrainSpeakerLookahead = false
     @Volatile internal var pausedAt: Long? = null
         private set
+    internal var deferredForLive = false
+        private set
     @Volatile private var stoppedByUser = false
     private var saving: Job? = null
     private val audioExportSession = AudioExportSession()
@@ -77,7 +79,8 @@ class TranscriptionDialogModel(private val app: UtterlaneApp, val input: DialogI
     private var resultModelId: String? = input.modelId
     private var lastRequestedModelId: String? = input.modelId
     internal fun canRetryWithCurrentModel(currentModelId: String): Boolean =
-        lastRequestedModelId?.let { it != currentModelId } == true
+        lastRequestedModelId != currentModelId
+    internal fun canRetryWithSameModel(): Boolean = lastRequestedModelId != null
     @Volatile private var resultMetadata = input.metadata ?: TranscriptMetadata()
     /** Snapshot for a retained owner/journal; it survives disappearance of audio. */
     val metadata: TranscriptMetadata get() = resultMetadata
@@ -108,7 +111,7 @@ class TranscriptionDialogModel(private val app: UtterlaneApp, val input: DialogI
                     val entry = saved.takeIf { working == null }
                     if (entry != null) {
                         ownedAudioId = ownedAudioId ?: entry.audioId
-                        chosenModel = entry.model; resultModelId = entry.modelId; lastRequestedModelId = entry.modelId
+                        chosenModel = entry.model; resultModelId = entry.modelId; lastRequestedModelId = entry.modelId ?: lastRequestedModelId
                         resultMetadata = TranscriptMetadata(entry)
                         mutable.update { it.copy(transcriptId = entry.id, model = entry.model, transcriptPinned = entry.retention.pinned) }
                     }
@@ -263,7 +266,7 @@ class TranscriptionDialogModel(private val app: UtterlaneApp, val input: DialogI
         ownedAudioId?.let { id ->
             val speakers = input.fileOptions?.speakerLabels ?: state.value.audio?.retrySpeakers ?: resultMetadata.speakerLabels
             app.transcriptionQueue.retry(id, speakers,
-                modelId = if (useCurrentModel) app.modelManager.selected.value.id else resultModelId ?: app.modelManager.selected.value.id,
+                modelId = if (useCurrentModel) app.modelManager.selected.value.id else lastRequestedModelId ?: app.modelManager.selected.value.id,
                 accepted = onQueued)
         }
     }
@@ -366,21 +369,31 @@ class TranscriptionDialogModel(private val app: UtterlaneApp, val input: DialogI
                          else created.store.beginTranscription(TranscriptSource(audioId, modelName = chosenModel, modelId = resultModelId,
                              recovered = source.recovered, archivePlan = archiveProducer.textPlan))
                          resultMetadata = TranscriptMetadata(source, speakerLabels = resumeAt != null && source.speakerLabels)
-                        exposeStore(created.store)
-                        publishTranscriptionState()
-                         val accept: suspend (ShortArray) -> Unit = { pcm ->
-                             // Flush pending segmentation, dictionary, gain and speaker tails before publishing an input offset. This frees the native session/codec for the next file rather than parking one per paused job.
-                              if (fileInterruptionRequested) {
+                         exposeStore(created.store)
+                         publishTranscriptionState()
+                         suspend fun checkpointIfRequested() {
+                             val forLive = input.queueId != null && app.recognizerManager.liveNeedsDifferentModel(requestedModel.id)
+                             if (!fileInterruptionRequested && !forLive) return
+                             currentCoroutineContext().ensureActive()
+                             pausedAt = if (forLive && !created.requiresSpeakerDrain) {
+                                 // Preserve the committed prefix without making live dictation wait for an extra file decode.
+                                 (resumeAt ?: 0L) + created.sealInterruptedFilePrefix()
+                             } else {
+                                 // Speaker lookahead owns earlier words. Drain that bounded tail before publishing the offset.
                                  gain.drain(created::accept)
                                  created.finish()
                                  check(created.finished)
                                  created.store.sync()
-                                 pausedAt = maxOf(cursor.position, resumeAt ?: 0L)
-                                 throw FilePauseBoundary()
+                                 maxOf(cursor.position, resumeAt ?: 0L)
                              }
-                             val suffix = cursor.unprocessed(pcm)
-                             if (suffix.isNotEmpty()) { metrics.captured(suffix.size); gain.deliver(suffix, created::accept) }
+                             deferredForLive = forLive
+                             throw FilePauseBoundary()
                          }
+                         val accept: suspend (ShortArray) -> Unit = { pcm ->
+                              checkpointIfRequested()
+                              val suffix = cursor.unprocessed(pcm)
+                              if (suffix.isNotEmpty()) { metrics.captured(suffix.size); gain.deliver(suffix, created::accept) }
+                          }
                         val original = audioLease.originalSource
                         if (original != null) {
                              if (original.nativePcm) audioLease.originalPcmReader(resumeAt ?: 0L).use { reader ->
@@ -412,6 +425,7 @@ class TranscriptionDialogModel(private val app: UtterlaneApp, val input: DialogI
                             }
                         }
                          cursor.requireReached()
+                         checkpointIfRequested()
                          metrics.captureEnded()
                         fileProgress.inputEnded(metrics.state.value.capturedSamples)
                         publishTranscriptionState()
@@ -449,6 +463,10 @@ class TranscriptionDialogModel(private val app: UtterlaneApp, val input: DialogI
                     }
                 }
             }
+        } catch (_: FileModelDeferred) {
+            // Publish the deferral before any suspending cleanup, so a concurrent Stop/Pause/Quit retains the old checkpoint.
+            deferredForLive = true
+            metrics.cancelled()
         } catch (_: FilePauseBoundary) {
             metrics.cancelled()
             // This is a clean handoff, not a broken recording requiring failure recovery. The queue retains the input until explicit disposition.
@@ -478,7 +496,7 @@ class TranscriptionDialogModel(private val app: UtterlaneApp, val input: DialogI
             if (archival == null) archiveProducer.close()
             withContext(NonCancellable + Dispatchers.IO) {
                  // A stopped attempt can be reviewed until explicit dismissal; it is not an unexpected recording failure. Its transcript deliberately remains incomplete.
-                  try { if (stoppedByUser || pausedAt != null || session?.store?.source?.completion == TranscriptCompletion.COMPLETE) processing?.complete() else processing?.close() }
+                  try { if (stoppedByUser || deferredForLive || pausedAt != null || session?.store?.source?.completion == TranscriptCompletion.COMPLETE) processing?.complete() else processing?.close() }
                 catch (e: Exception) { Log.e("TranscribeDialog", "Could not record processing interruption", e) }
             }
             presenter?.cancel(); activity?.cancel(); diagnostics?.cancel()

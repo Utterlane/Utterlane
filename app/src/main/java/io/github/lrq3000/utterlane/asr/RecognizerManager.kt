@@ -8,6 +8,7 @@ import io.github.lrq3000.utterlane.settings.RuntimeOptions
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
@@ -34,6 +35,16 @@ class RecognizerManager(
     private val sessionIds = AtomicLong(0)
     private val sessions = mutableMapOf<Long, Job?>()
     private var sessionsDrained: CompletableDeferred<Unit>? = null
+    // A microphone needs its model from preparation through native drain, even when it has no queue row.
+    // Each publication has a distinct identity. A short acquire/release must wake a dispatcher that read the intermediate state.
+    internal class LiveModels(val leases: Map<CaptureAdmission.Lease, String> = emptyMap())
+    private val _liveModels = MutableStateFlow(LiveModels())
+    internal val liveModels = _liveModels.asStateFlow()
+    internal fun liveNeedsDifferentModel(modelId: String): Boolean = liveModels.value.leases.values.any { it != modelId }
+
+    private fun releaseLiveModel(capture: CaptureAdmission.Lease) = synchronized(stateLock) {
+        _liveModels.value = LiveModels(_liveModels.value.leases - capture)
+    }
     private val idlePolicy = ModelIdlePolicy(elapsedMillis)
     private val idleScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var idleJob: Job? = null
@@ -284,26 +295,41 @@ class RecognizerManager(
         val owner = currentCoroutineContext()[Job]
         val progressOwner = capture ?: owner
         var created: TranscriptionSession? = null
+        var reservation: CaptureAdmission.Lease? = null
+        var preparationTurn: RecognitionCallQueue.Turn? = null
         try {
+            val requested = if (capture == null) modelOverride else {
+                modelManager.initializeSelection()
+                synchronized(stateLock) {
+                    check(expected == generation) { "Model was unloaded" }
+                    check(capture !in _liveModels.value.leases)
+                    modelManager.selected.value.also { model ->
+                        _liveModels.value = LiveModels(_liveModels.value.leases + (capture to model.id))
+                        reservation = capture
+                    }
+                }
+            }
             withContext(Dispatchers.IO) {
+                val target = currentCoroutineContext()[QueueTranscriptTarget]
                 sessionPreparation.prepare(providedOptions, capture, waitForLease = {
-                    if (capture == null) null else {
-                        modelManager.initializeSelection()
-                        synchronized(stateLock) {
-                            check(expected == generation) { "Model was unloaded" }
-                            if (sessions.isNotEmpty() && loadedModelId != modelManager.selected.value.id) {
-                                sessionsDrained ?: CompletableDeferred<Unit>().also { sessionsDrained = it }
-                            } else null
-                        }
+                    synchronized(stateLock) {
+                        check(expected == generation) { "Model was unloaded" }
+                        // Queue admission and initialization are separated by IO. Recheck under the native turn before an incompatible load can mark the job failed.
+                        if (capture == null && target?.checkpointFileWindows == true && requested != null &&
+                            liveNeedsDifferentModel(requested.id)) throw FileModelDeferred()
+                        if (capture != null && sessions.isNotEmpty() && loadedModelId != requested?.id) {
+                            sessionsDrained ?: CompletableDeferred<Unit>().also { sessionsDrained = it }
+                        } else null
                     }
                 }) { options ->
+                    preparationTurn = this
                     val app = UtterlaneApp.instance
                     // Preparation, segmentation, attribution and diagnostic activity all
                     // consume the same entry-point snapshot, including while queued.
-                    check(awaitNativeReply { initializeLocked(expected, options, progressOwner, modelOverride) }) {
+                    check(awaitNativeReply { initializeLocked(expected, options, progressOwner, requested) }) {
                         _failure.value ?: context.getString(R.string.toast_model_load_failed)
                     }
-                    val model = modelOverride ?: modelManager.selected.value
+                    val model = requested ?: modelManager.selected.value
                     val rules = if (app.settingsRepository.dictionaryEnabled.first()) app.dictionaryManager.rules.value else emptyList()
                     var diarize = speakerOverride ?: liveSpeakers?.state?.value ?: app.settingsRepository.diarizationEnabled.first()
                     liveSpeakers?.initialize(diarize)
@@ -317,7 +343,6 @@ class RecognizerManager(
                         warnUnsupportedSpeakers()
                         diarize = false
                     }
-                    val target = currentCoroutineContext()[QueueTranscriptTarget]
                     val speakerLabels = (1..8).map { number ->
                         val label = context.getString(R.string.speaker_label, number)
                         if (target == null || target.speakerSection == 0 || count == 1) label
@@ -357,6 +382,7 @@ class RecognizerManager(
                                     activityOwnership.closeSession(id)
                                     refreshIdleTimerLocked()
                                 }
+                                reservation?.let(::releaseLiveModel)
                             }
                         }
                     }
@@ -388,10 +414,17 @@ class RecognizerManager(
             // withContext may discard an already-constructed result on cancellation.
             // Dispose that unreturned session rather than leaking its busy lease.
             val resuming = currentCoroutineContext()[QueueTranscriptTarget]?.resuming == true
-            withContext(NonCancellable + Dispatchers.IO) { created?.let {
-                it.close()
-                if (resuming) it.store.keepForRecovery() else it.store.dispose()
-            } }
+            withContext(NonCancellable + Dispatchers.IO) {
+                val session = created
+                if (session == null) reservation?.let { captureLease ->
+                    // Cancellation can leave a load running on the independent native worker even when no session was constructed.
+                    preparationTurn?.whenReleasable { releaseLiveModel(captureLease) } ?: releaseLiveModel(captureLease)
+                }
+                else {
+                    session.close()
+                    if (resuming) session.store.keepForRecovery() else session.store.dispose()
+                }
+            }
             throw error
         }
     }

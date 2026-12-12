@@ -334,37 +334,47 @@ internal class TranscriptionQueue(private val app: UtterlaneApp) {
         if (runner?.isActive == true) { changed.trySend(Unit); return }
         runner = serviceScope.launch {
             init.await()
-            while (isActive) {
-                val snapshot = rows.value
-                val row = if (isQuitting) null else nextEligibleFile(snapshot, app.modelManager.selected.value.id)
-                if (row != null) {
-                    val job = launch(start = CoroutineStart.LAZY) { process(row) }
-                    executing = row.id to job
-                    try { job.start(); job.join() } finally { executing = null }
-                    continue
+            withContext(Dispatchers.IO) { app.modelManager.initializeSelection() }
+            val liveModels = app.recognizerManager.liveModels
+            val selected = app.modelManager.selected
+            val modelChanges = launch { combine(liveModels, selected) { _, _ -> Unit }.collect { changed.trySend(Unit) } }
+            try {
+                while (isActive) {
+                    val snapshot = rows.value
+                    val currentModel = selected.value.id
+                    val row = if (isQuitting) null else nextEligibleFile(snapshot, currentModel, liveModels.value.leases.values)
+                    if (row != null) {
+                        val job = launch(start = CoroutineStart.LAZY) { process(row, currentModel) }
+                        executing = row.id to job
+                        try { job.start(); job.join() } finally { executing = null }
+                        continue
+                    }
+                    if (staging.value == 0 && snapshot.none {
+                        if (isQuitting) it.stage.needsProcessingService || it.stage == QueueStage.CAPTURING
+                        else it.stage == QueueStage.DRAINING || it.stage == QueueStage.WAITING
+                    }) break
+                    changed.receive()
                 }
-                if (staging.value == 0 && snapshot.none {
-                    if (isQuitting) it.stage.needsProcessingService || it.stage == QueueStage.CAPTURING
-                    else it.stage == QueueStage.DRAINING || it.stage == QueueStage.WAITING
-                }) break
-                changed.receive()
-            }
+            } finally { modelChanges.cancel() }
             idle()
         }
     }
-    private suspend fun process(selection: QueueRecord) {
+    private suspend fun process(selection: QueueRecord, currentModel: String) {
         var row = selection
         val notices = QueueNotifications(app)
         val owner = object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }
         var message: String? = null
         var terminal = QueueStage.FAILED
         var checkpoint: Long? = null
-        var usedModel = row.modelId
+        var deferredForLive = false
         var worker: TranscriptionDialogModel? = null
         var claimed = false
         try {
             withContext(Dispatchers.IO) {
-                journal.transition(row.id, setOf(QueueStage.WAITING)) { it.copy(stage = QueueStage.PROCESSING) }?.let {
+                // Pin the attempt before opening a decoder or transcript, so an initial model failure has the same provenance as a successful attempt.
+                journal.transition(row.id, setOf(QueueStage.WAITING)) {
+                    it.copy(stage = QueueStage.PROCESSING, modelId = it.modelId ?: currentModel)
+                }?.let {
                     row = it; claimed = true; refresh()
                 }
             }
@@ -396,13 +406,14 @@ internal class TranscriptionQueue(private val app: UtterlaneApp) {
             }
             val end = model.state.value
             val request = rows.value.firstOrNull { it.id == row.id }?.stage
+            deferredForLive = model.deferredForLive
             checkpoint = model.pausedAt ?: row.resumeSamples.takeIf {
-                request in setOf(QueueStage.PAUSING, QueueStage.STOPPING) && end.fileProgress == null && end.store == null
+                (deferredForLive && row.checkpointed) ||
+                    (request in setOf(QueueStage.PAUSING, QueueStage.STOPPING) && end.fileProgress == null && end.store == null)
             }
-            usedModel = end.store?.source?.modelId ?: usedModel
             // Once the complete marker wins the race, the result is durable. Do not offer Continue against an already-complete transcript.
             terminal = when {
-                checkpoint != null -> QueueStage.PAUSED
+                checkpoint != null || deferredForLive -> QueueStage.PAUSED
                 end.completion == TranscriptCompletion.COMPLETE -> QueueStage.READY
                 else -> QueueStage.FAILED
             }
@@ -417,28 +428,29 @@ internal class TranscriptionQueue(private val app: UtterlaneApp) {
                 if (claimed) withContext(Dispatchers.IO) {
                     val finished = journal.transition(row.id, setOf(QueueStage.PROCESSING, QueueStage.PAUSING, QueueStage.STOPPING)) {
                         val stopped = it.stage == QueueStage.STOPPING
-                        it.copy(stage = if (stopped && terminal != QueueStage.READY) QueueStage.STOPPED else terminal,
-                            message = message.takeUnless { stopped }, resumeSamples = checkpoint ?: 0L,
-                            checkpointed = checkpoint != null, modelId = usedModel)
+                        val result = it.copy(stage = if (stopped && terminal != QueueStage.READY) QueueStage.STOPPED else terminal,
+                            message = message.takeUnless { stopped }, resumeSamples = checkpoint ?: 0L, checkpointed = checkpoint != null)
+                        // Pause, Stop and Quit win over automatic redispatch. Use the latest journal state, not the producer's earlier observation.
+                        if (!deferredForLive || it.stage != QueueStage.PROCESSING || isQuitting) result
+                        else if (result.resumeSamples > row.resumeSamples) result.continued()
+                        else result.copy(stage = QueueStage.WAITING, message = null)
                     }
-                     if (finished?.stage == QueueStage.PAUSED) synchronized(journal) {
-                         // A separate screen can continue the job before the producer's final notification. Never overwrite the new stage with a stale pause notice.
-                          if (journal.find(row.id) == finished) {
-                              if (isQuitting) terminalNotices.remove(finished) else terminalNotices.publish(finished)
-                          }
-                     } else deliverTerminal(row.id)
-                     refresh()
+                    if (finished?.stage == QueueStage.PAUSED || finished?.stage == QueueStage.WAITING) synchronized(journal) {
+                        // A separate screen can change the row before the producer's final notification.
+                        if (journal.find(row.id) == finished) {
+                            if (isQuitting) terminalNotices.remove(finished) else terminalNotices.publish(finished)
+                        }
+                    } else deliverTerminal(row.id)
+                    refresh()
                 }
             }
         }
     }
 }
 
-/** Bypass only incompatible model switches while a capture holds its model. Other waiting files keep FIFO order; a pause is never eligible. */
-internal fun nextEligibleFile(rows: List<QueueRecord>, currentModel: String): QueueRecord? {
-    val capture = rows.any { it.stage == QueueStage.CAPTURING || it.stage == QueueStage.DRAINING }
-    return rows.firstOrNull { it.stage == QueueStage.WAITING && (!capture || it.modelId == null || it.modelId == currentModel) }
-}
+/** Bypass only incompatible model switches. Compatible waiting files keep FIFO order. */
+internal fun nextEligibleFile(rows: List<QueueRecord>, currentModel: String, liveModels: Collection<String> = emptyList()): QueueRecord? =
+    rows.firstOrNull { row -> row.stage == QueueStage.WAITING && liveModels.all { it == (row.modelId ?: currentModel) } }
 
 internal fun QueueRecord.reviewInput(saved: TranscriptEntry?, file: File?, entry: HistoryEntry?) = DialogInput(audioId = audio,
     transcriptId = saved?.id, transcriptPath = file?.absolutePath, transcriptOrigin = false, modelId = modelId,

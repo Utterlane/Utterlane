@@ -178,11 +178,11 @@ class QueueJournalTest {
         val journal = QueueJournal(temp.root)
         val first = journal.add("lecture", "Paused lecture", false, modelId = "old-model")
         val second = journal.add("note", "Note", false, modelId = "current-model")
-        journal.add("capture", "Mic", true, QueueStage.DRAINING)
-        assertEquals(second.id, nextEligibleFile(journal.records(), "current-model")?.id)
+        val live = listOf("current-model")
+        assertEquals(second.id, nextEligibleFile(journal.records(), "current-model", live)?.id)
         journal.update(second.copy(stage = QueueStage.READY))
-        assertNull(nextEligibleFile(journal.records(), "current-model"))
-        assertEquals(first.id, nextEligibleFile(journal.records().filter { it.stage != QueueStage.DRAINING }, "current-model")?.id)
+        assertNull(nextEligibleFile(journal.records(), "current-model", live))
+        assertEquals(first.id, nextEligibleFile(journal.records(), "current-model")?.id)
     }
 
     @Test fun rapidRestartRequestsRegisterOnlyOneSiblingForTheSelectedSource() {
