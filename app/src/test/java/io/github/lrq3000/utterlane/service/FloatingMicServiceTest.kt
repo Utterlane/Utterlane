@@ -11,8 +11,15 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.widget.Button
 import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import io.github.lrq3000.utterlane.R
 import io.github.lrq3000.utterlane.UtterlaneApp
+import io.github.lrq3000.utterlane.asr.CaptureMetrics
+import io.github.lrq3000.utterlane.asr.MicrophoneSession
+import io.github.lrq3000.utterlane.asr.MicrophoneSessionFactory
 import io.github.lrq3000.utterlane.settings.MemoryStore
 import io.github.lrq3000.utterlane.settings.SettingsRepository
 import io.github.lrq3000.utterlane.transcribe.TranscriptionQueue
@@ -21,9 +28,15 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -127,7 +140,7 @@ class FloatingMicServiceTest {
         val targets = geometry.modeTargets(x, y, button.layoutParams.width / 2, service.resources.displayMetrics.density)
         fun hold() {
             touch(MotionEvent.ACTION_DOWN, x.toFloat(), y.toFloat())
-            shadowOf(Looper.getMainLooper()).idleFor(ViewConfiguration.getLongPressTimeout().toLong() + 50, TimeUnit.MILLISECONDS)
+            shadowOf(Looper.getMainLooper()).idleFor(ViewConfiguration.getLongPressTimeout().toLong() + 250, TimeUnit.MILLISECONDS)
         }
         val (transcribe, assistant) = targets
         assertEquals("Transcribe", button.contentDescription)
@@ -156,6 +169,95 @@ class FloatingMicServiceTest {
         assertEquals(1, taps)
         assertEquals(x, params.x + params.width / 2)
         assertEquals(y, params.y + params.height / 2)
+    }
+
+    @Test @Config(sdk = [36]) fun droppingPendingAssistantHidesTheMicBeforeCheckpointAndIgnoresTheLateResult() {
+        val (assistant, scope) = assistantOverlay(mockk(relaxed = true))
+        val reply = CompletableDeferred<Unit>()
+        val finishCheckpoint = CompletableDeferred<Unit>()
+        var delivered = false
+        var checkpointed = false
+        val pending = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                reply.await()
+                delivered = true
+            } finally {
+                withContext(NonCancellable) {
+                    finishCheckpoint.await()
+                    checkpointed = true
+                }
+            }
+        }
+        ReflectionHelpers.setField(assistant, "commandJob", pending)
+        try {
+            dragToDismiss(MotionEvent.ACTION_UP)
+            reply.complete(Unit)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue("Hide must release even with the command's audio checkpoint suspended", shadowOf(service).isStoppedBySelf)
+            assertFalse(delivered)
+            assertFalse(checkpointed)
+        } finally {
+            finishCheckpoint.complete(Unit)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertTrue(checkpointed)
+    }
+
+    @Test @Config(sdk = [36]) fun assistantSettingsAfterStopExplainsCancellationAndKeepsAudio() {
+        val metrics = CaptureMetrics()
+        val capture = mockk<MicrophoneSession>(relaxed = true) { every { this@mockk.metrics } returns metrics }
+        val (assistant, _) = assistantOverlay(capture)
+        assistant.start()
+        metrics.captureEnded()
+        shadowOf(Looper.getMainLooper()).idle()
+        val overlay = ReflectionHelpers.getField<Any>(assistant, "overlay")
+        val panel = ReflectionHelpers.getField<View>(overlay, "panel")
+        panel.findViewById<View>(R.id.recording_settings_gear).performClick()
+        val confirm = panel.findViewById<Button>(R.id.recording_settings_confirm)
+        val prompt = ReflectionHelpers.getField<LinearLayout>(panel, "settingsPrompt")
+        assertEquals("Cancel command and open Settings", confirm.text.toString())
+        assertTrue((prompt.getChildAt(0) as TextView).text.contains("audio"))
+        confirm.performClick()
+        verify(exactly = 1) { capture.cancel(discard = false) }
+    }
+
+    @Test @Config(sdk = [36]) fun highlightAndReleaseFollowTheMovingCircleWithoutSelectingTheMicCenter() {
+        val menu = FloatingModeMenu(service, service.getSystemService(WindowManager::class.java))
+        val geometry = FloatingControlGeometry(400, 800)
+        val (x, y, micRadius) = Triple(200, 200, 28)
+        menu.show(geometry, x, y, micRadius)
+        val targets = geometry.modeTargets(x, y, micRadius, service.resources.displayMetrics.density)
+        val button = ReflectionHelpers.getField<List<ImageView>>(menu, "buttons").last()
+        val target = targets.last()
+        try {
+            button.animate().cancel()
+            button.alpha = .6f
+            button.translationX = 0f
+            button.translationY = -(target.radius + 6f)
+            val visibleY = target.y + button.translationY
+            menu.highlight(x.toFloat(), y.toFloat())
+            assertFalse(button.isSelected)
+            menu.highlight(target.x.toFloat(), visibleY)
+            assertTrue("Highlight the drawn position, which is outside the final circle", button.isSelected)
+            assertEquals(FloatingMode.ASSISTANT, menu.finish(target.x.toFloat(), visibleY))
+        } finally {
+            menu.finish(null, null)
+        }
+    }
+
+    private fun assistantOverlay(capture: MicrophoneSession): Pair<StreamingDictationOverlay, CoroutineScope> {
+        val scope = ReflectionHelpers.getField<CoroutineScope>(service, "serviceScope")
+        val app = UtterlaneApp.instance
+        every { app.applicationScope } returns scope
+        every { app.workQuit } returns WorkQuit(app)
+        every { app.microphoneSessions } returns mockk<MicrophoneSessionFactory> {
+            every { create(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns capture
+        }
+        val assistant = StreamingDictationOverlay(service, scope, null, recordingChanged = {}, warning = {},
+            released = { ReflectionHelpers.callInstanceMethod<Unit>(service, "onDictationReleased") })
+        ReflectionHelpers.setField(service, "microphoneSession", assistant)
+        ReflectionHelpers.getField<AtomicBoolean>(service, "isRecording").set(false)
+        return assistant to scope
     }
 
     @Test fun recordingRecolorsTheOvalWithoutReplacingTheMicGlyph() {

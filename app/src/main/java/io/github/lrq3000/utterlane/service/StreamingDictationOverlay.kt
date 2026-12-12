@@ -67,7 +67,7 @@ internal class StreamingDictationOverlay(
         privateCommand = target == null)
 
     fun start() {
-        overlay.show()
+        overlay.show(privateCommand = target == null)
         overlay.bind(scope, session.metrics.state, session.speakers.takeIf { target != null })
         recordingChanged(true)
         session.start()
@@ -84,7 +84,12 @@ internal class StreamingDictationOverlay(
         if (!hosting) return
         recordingChanged(false)
         commandRequested = false
-        commandJob?.let { it.cancel(); return }
+        commandJob?.let {
+            // Release the visible owner immediately. The cancelled job still owns its private scratch and audio checkpoint.
+            detach()
+            it.cancel()
+            return
+        }
         session.stopInBackground {
             // Publication owns the full transcript, including any prefix previously streamed to the editor.
             target?.close()
@@ -139,31 +144,37 @@ internal class StreamingDictationOverlay(
             } catch (_: Exception) {
                 failure = context.getString(R.string.assistant_runtime_failed)
             } finally {
-                val audio = capture.audioId
-                val keepAudio = !delivered && !commandDiscarded && error?.kind != SessionFailure.Kind.NO_SPEECH
-                val recovery = withContext(NonCancellable + Dispatchers.IO) {
-                    // This store is private scratch, never clipboard, transcript history, archive, or recovery material.
-                    try { store?.dispose() }
-                    catch (_: Exception) { Log.w("Assistant", "Could not retire private command scratch") }
-                    try {
-                        if (audio == null) false
-                        else if (keepAudio && capture.audioFinalized) {
-                            val recordings = UtterlaneApp.instance.recordingHistory
-                            recordings.recordFailure(audio, failure, "ASSISTANT")
-                            recordings.get(audio).needsRecovery
-                        } else {
-                            if (!keepAudio) UtterlaneApp.instance.recordingHistory.dismiss(audio)
-                            false
+                try {
+                    // Keep the Main continuation alive too: returning straight from IO to a cancelled job can skip the notification.
+                    withContext(NonCancellable) {
+                        val audio = capture.audioId
+                        val keepAudio = !delivered && !commandDiscarded && error?.kind != SessionFailure.Kind.NO_SPEECH
+                        val recovery = withContext(Dispatchers.IO) {
+                            // Private command scratch is never clipboard, archive, or transcript recovery material.
+                            try { store?.dispose() }
+                            catch (_: Exception) { Log.w("Assistant", "Could not retire private command scratch") }
+                            try {
+                                if (audio == null) false
+                                else if (keepAudio && capture.audioFinalized) {
+                                    val recordings = UtterlaneApp.instance.recordingHistory
+                                    recordings.recordFailure(audio, failure, "ASSISTANT")
+                                    recordings.get(audio).needsRecovery
+                                } else {
+                                    if (!keepAudio) UtterlaneApp.instance.recordingHistory.dismiss(audio)
+                                    false
+                                }
+                            } catch (_: Exception) {
+                                Log.w("Assistant", "Could not update audio recovery")
+                                false
+                            }
                         }
-                    } catch (_: Exception) {
-                        Log.w("Assistant", "Could not update audio recovery")
-                        false
+                        if (recovery) RecordingRecovery.show(context, audio)
+                        if (hosting && !delivered && !commandDiscarded && failure.isNotBlank())
+                            warning(if (recovery) "$failure\n${context.getString(R.string.recording_recovery_saved)}" else failure)
                     }
+                } finally {
+                    detach()
                 }
-                if (recovery) RecordingRecovery.show(context, audio)
-                if (hosting && !delivered && !commandDiscarded && failure.isNotBlank())
-                    warning(if (recovery) "$failure\n${context.getString(R.string.recording_recovery_saved)}" else failure)
-                detach()
             }
         }
     }

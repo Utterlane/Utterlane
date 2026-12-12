@@ -2,12 +2,25 @@
 
 This is a local debug prototype. It starts at the explicitly designated default-tracking commit `16910cbf31dd69000f83b87bf24e4f1058ce1c24` (version 2.7.0, code 242). The live default branch was one commit ahead at `22918bfaf30c96e6955a3af08e8808f166f50e17`. The public delta updates links, documentation, About/Settings links and matching tests, and version metadata to 2.7.1/243; it does not change the floating microphone, capture, queue, native pins, or debug application-ID mechanism. The spike does not pull or incorporate that delta.
 
-## Verified local build
+## Current local build
+
+- Use `qa-artifacts/assistant-poc/68ef49940ae4d027e3e8547cc9316332a4c7692d1c6bd11d25ca2148125a1d1b/Utterlane-assistant-poc.apk` within the prototype worktree. APK Signature Scheme v2 verified; 80,213,370 bytes, SHA-256 `68ef49940ae4d027e3e8547cc9316332a4c7692d1c6bd11d25ca2148125a1d1b`. The package remains `io.github.lrq3000.utterlane.assistantpoc` version `2.7.0` (`242`), `arm64-v8a`.
+- The incremental offline batch built the APK and compiled or reused the instrumentation output. All **78 focused JVM checks** passed, zero skipped. Before the fix, the three new tests reproduced the dismissal, Settings copy, and animated hit-test failures on `ff6403f`. The suspended-command test exercises the real floating service and overlay using a controlled pending reply and checkpoint; it does not exercise JNI, Android audio storage, or a real dialer.
+- APK inspection confirms the distinct launcher/app and accessibility labels, non-exported isolated model service, no direct-call permission, and absence of the optional model and bridge. Neither real JNI loading/timeout behavior nor an actual Android overlay start was observed. The earlier APK and failure report remain available.
+
+## Initial local build
 
 - Package `io.github.lrq3000.utterlane.assistantpoc`, version `2.7.0` (`242`), minimum API 26, target API 36, `arm64-v8a`. Android build-tools 36 verified APK Signature Scheme v2 and the isolated worker declaration; there is no phone-call permission. The APK is 78,883,352 bytes, SHA-256 `7afe783282fac29b494c25d10c86d19fe03a8c5ba30cff2d260bbd6ff38eb2e2`.
 - The retained file is `qa-artifacts/assistant-poc/7afe783282fac29b494c25d10c86d19fe03a8c5ba30cff2d260bbd6ff38eb2e2/Utterlane-assistant-poc.apk` relative to the prototype worktree. The signed package contains neither optional weights nor the optional native bridge.
 - The offline Gradle batch built the APK and compiled Android instrumentation. JVM XML reports: floating mic 59, placement 4, queue transfer 5, and proposal/fallback 4; all 72 passed, zero skipped. These are JVM or Android simulation checks. They do not prove on-device rendering, actual capture, editor/clipboard behavior, inference, or dialer launch.
 - The exact three optional native inputs were not found in the inspected project and standard model caches. The optional native link, library load, real inference and end-to-end dialer path remain unverified. No guest was claimed: the potentially compatible Android 9 pool record disagreed with its consumer/status records, and no existing compatible AVD was both available and released.
+
+## Review follow-up
+
+- Dismissing an Assistant take releases the overlay immediately if a command is pending. The cancelled operation still checkpoints recoverable audio, clears command scratch, and cannot dispatch a late action.
+- The shared Settings prompt now describes cancelling the Assistant command and keeping recoverable audio after capture has stopped. Transcribe still offers to continue in the background.
+- Mode selection follows the visible circles during the fan-out. Releasing on the mic itself does not select a mode.
+- The `.assistantpoc` debug variant is named **Utterlane Assistant POC** in the launcher and app permissions, and **Utterlane Assistant POC Text Input** for its accessibility service. Other build identities continue to use their existing labels.
 
 ## Try it
 

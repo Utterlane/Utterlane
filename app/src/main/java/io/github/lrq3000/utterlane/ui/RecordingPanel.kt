@@ -29,13 +29,13 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** One bottom-panel presentation for IME and system/accessibility overlays. */
 class RecordingPanel(context: Context, onStop: () -> Unit, onCancel: () -> Unit,
-    onSettings: (CapturePhase) -> Unit) : LinearLayout(context) {
+    onSettings: (CapturePhase) -> Unit, privateCommand: Boolean = false) : LinearLayout(context) {
     private var themeMode = SettingsRepository.THEME_SYSTEM
     private val initialPalette = NativeBrandStyle.palette(context)
     private val foreground = initialPalette.text.toArgb()
     private val secondary = initialPalette.muted.toArgb()
     private val title = label(20f, foreground)
-    private val settingsPrompt = KeyboardSettingsPrompt(context, onSettings)
+    private val settingsPrompt = KeyboardSettingsPrompt(context, onSettings, privateCommand)
     private val details = label(13f, secondary)
     private val recognition = label(13f, secondary)
     private val signal = label(14f, initialPalette.warning.toArgb())

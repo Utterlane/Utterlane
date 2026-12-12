@@ -87,6 +87,8 @@ android {
         targetSdk = 36
         versionCode = 242
         versionName = "2.7.0"
+        manifestPlaceholders["appDisplayLabel"] = "@string/app_name"
+        manifestPlaceholders["accessibilityDisplayLabel"] = "@string/accessibility_service_label"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Only include arm64-v8a for modern phones (~50% smaller APK)
@@ -121,6 +123,10 @@ android {
             // Optional local QA identity prevents parallel emulator runs replacing
             // each other's data. A persisted QA property cannot rename releases.
             applicationIdSuffix = providers.gradleProperty("qaApplicationIdSuffix").getOrElse("")
+            if (applicationIdSuffix == ".assistantpoc") {
+                manifestPlaceholders["appDisplayLabel"] = "Utterlane Assistant POC"
+                manifestPlaceholders["accessibilityDisplayLabel"] = "Utterlane Assistant POC Text Input"
+            }
             if (assistantRuntimeDir != null) externalNativeBuild.cmake {
                 targets += "utterlane_assistant"
                 arguments += "-DUTTERLANE_ASSISTANT_RUNTIME_DIR=${assistantRuntimeDir.invariantSeparatorsPath}"

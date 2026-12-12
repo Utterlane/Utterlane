@@ -3,6 +3,7 @@ package io.github.lrq3000.utterlane.service
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.Gravity
@@ -23,6 +24,8 @@ internal class FloatingModeMenu(
     private val windows: WindowManager
 ) {
     private var window: FrameLayout? = null
+    private val bounds = RectF()
+    private var mic: FloatingControlGeometry.ModeTarget? = null
     private var targets = emptyList<FloatingControlGeometry.ModeTarget>()
     private var buttons = emptyList<ImageView>()
 
@@ -69,6 +72,8 @@ internal class FloatingModeMenu(
         }
         try { windows.addView(container, params) } catch (_: WindowManager.BadTokenException) { return }
         window = container
+        bounds.set(left.toFloat(), top.toFloat(), (left + width).toFloat(), (top + height).toFloat())
+        mic = FloatingControlGeometry.ModeTarget(micX, micY, micRadius)
         targets = positions
         buttons = options
         for (button in buttons) {
@@ -78,8 +83,9 @@ internal class FloatingModeMenu(
     }
 
     fun highlight(x: Float, y: Float) {
-        for ((target, button) in targets.zip(buttons)) {
-            val selected = target.contains(x, y)
+        val index = hit(x, y)
+        for ((position, button) in buttons.withIndex()) {
+            val selected = position == index
             if (button.isSelected == selected) continue
             button.isSelected = selected
             button.background = circle(selected)
@@ -87,15 +93,26 @@ internal class FloatingModeMenu(
     }
 
     fun finish(x: Float?, y: Float?): FloatingMode? {
-        val index = if (x != null && y != null) targets.indexOfFirst { it.contains(x, y) } else -1
+        val index = if (x != null && y != null) hit(x, y) else -1
         hide()
         return FloatingMode.entries.getOrNull(index)
+    }
+
+    private fun hit(x: Float, y: Float): Int {
+        if (!bounds.contains(x, y) || mic?.contains(x, y) != false) return -1
+        // Use the animation's current position and the topmost visible circle when they overlap.
+        return buttons.indices.reversed().firstOrNull { index ->
+            val button = buttons[index]
+            button.alpha > 0f && targets[index].contains(x - button.translationX, y - button.translationY)
+        } ?: -1
     }
 
     private fun hide() {
         val container = window ?: return
         for (button in buttons) button.animate().cancel()
         window = null
+        bounds.setEmpty()
+        mic = null
         targets = emptyList()
         buttons = emptyList()
         try { windows.removeViewImmediate(container) } catch (_: IllegalArgumentException) { /* Already detached. */ }
