@@ -33,6 +33,7 @@ class RecognizerManager(
     private var generation = 0L
     private val sessionIds = AtomicLong(0)
     private val sessions = mutableMapOf<Long, Job?>()
+    private var sessionsDrained: CompletableDeferred<Unit>? = null
     private val idlePolicy = ModelIdlePolicy(elapsedMillis)
     private val idleScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var idleJob: Job? = null
@@ -122,13 +123,15 @@ class RecognizerManager(
         }
     }
 
-    private suspend fun initializeLocked(expected: Long, options: RuntimeOptions, progressOwner: Any? = null): Boolean {
+    private suspend fun initializeLocked(
+        expected: Long, options: RuntimeOptions, progressOwner: Any? = null, modelOverride: ModelDefinition? = null
+    ): Boolean {
         synchronized(stateLock) { if (expected != generation) return false }
         modelManager.initializeSelection()
-        val model = modelManager.selected.value
+        val model = modelOverride ?: modelManager.selected.value
         synchronized(stateLock) {
             if (expected != generation) return false
-            if (_isReady.value && loadedModelId == model.id && recognizer?.isAvailable() == true) {
+            if (loadedModelId == model.id && recognizer?.isAvailable() == true) {
                 when (runtimeConfiguration.change(options, sessions.isNotEmpty())) {
                     RecognitionRuntimeConfiguration.Change.KEEP -> return true
                     RecognitionRuntimeConfiguration.Change.CONFIGURE -> {
@@ -148,7 +151,9 @@ class RecognizerManager(
         var activityOperation: RecognitionActivityOwnership.Operation? = null
         val start = android.os.SystemClock.elapsedRealtime()
         return try {
-            check(modelManager.ensureVerified()) { context.getString(R.string.model_error_checksum) }
+            val verified = if (modelOverride == null || model.id == modelManager.selected.value.id) modelManager.ensureVerified()
+                else modelManager.verifyInstalled(model)
+            check(verified) { context.getString(R.string.model_error_checksum) }
             val previous = synchronized(stateLock) {
                 if (expected != generation) return false
                 check(sessions.isEmpty()) { "A transcription session is active" }
@@ -158,11 +163,12 @@ class RecognizerManager(
                 old
             }
             previous?.close()
-            candidate = backendFactory(model, modelManager.getModelPath())
+            candidate = backendFactory(model, modelManager.directory(model).absolutePath)
             val ownedCandidate = candidate
             candidate.setFailureListener { message ->
                 synchronized(stateLock) {
                     if (expected == generation && recognizer === ownedCandidate) {
+                        loadedModelId = null
                         _isReady.value = false
                         _failure.value = message
                         _activity.value = _activity.value.copy(active = false, message = message)
@@ -203,7 +209,7 @@ class RecognizerManager(
                     check(candidate.isAvailable()) { "Recognition worker exited during initialization" }
                     loadedModelId = model.id
                     runtimeConfiguration.applied(options)
-                    _isReady.value = true
+                    _isReady.value = model.id == modelManager.selected.value.id
                     true
                 }
             }
@@ -260,8 +266,10 @@ class RecognizerManager(
 
     suspend fun createSession(options: RuntimeOptions, onProcessed: (Long, Long) -> Unit,
         speakerOverride: Boolean?, onSpeakerUnavailable: (SpeakerWarning) -> Unit,
+        modelOverride: ModelDefinition? = null,
         onSegment: suspend (String) -> Unit = {}): TranscriptionSession =
-        createSessionWithOptions(options, onProcessed, onSegment, speakerOverride, onSpeakerUnavailable)
+        createSessionWithOptions(options, onProcessed, onSegment, speakerOverride, onSpeakerUnavailable,
+            modelOverride = modelOverride)
 
     internal suspend fun createLiveSession(options: RuntimeOptions, speakerControl: LiveSpeakerControl, capture: CaptureAdmission.Lease,
         onProcessed: (Long, Long) -> Unit, onSpeakerUnavailable: (SpeakerWarning) -> Unit,
@@ -272,21 +280,43 @@ class RecognizerManager(
     private suspend fun createSessionWithOptions(providedOptions: RuntimeOptions?, onProcessed: (Long, Long) -> Unit,
         onSegment: suspend (String) -> Unit, speakerOverride: Boolean? = null,
         onSpeakerUnavailable: ((SpeakerWarning) -> Unit)? = null, liveSpeakers: LiveSpeakerControl? = null,
-        capture: CaptureAdmission.Lease? = null): TranscriptionSession = withModelOperation { expected ->
+        capture: CaptureAdmission.Lease? = null, modelOverride: ModelDefinition? = null): TranscriptionSession = withModelOperation { expected ->
         val owner = currentCoroutineContext()[Job]
         val progressOwner = capture ?: owner
         var created: TranscriptionSession? = null
         try {
             withContext(Dispatchers.IO) {
-                sessionPreparation.prepare(providedOptions, capture) { options ->
+                sessionPreparation.prepare(providedOptions, capture, waitForLease = {
+                    if (capture == null) null else {
+                        modelManager.initializeSelection()
+                        synchronized(stateLock) {
+                            check(expected == generation) { "Model was unloaded" }
+                            if (sessions.isNotEmpty() && loadedModelId != modelManager.selected.value.id) {
+                                sessionsDrained ?: CompletableDeferred<Unit>().also { sessionsDrained = it }
+                            } else null
+                        }
+                    }
+                }) { options ->
                     val app = UtterlaneApp.instance
                     // Preparation, segmentation, attribution and diagnostic activity all
                     // consume the same entry-point snapshot, including while queued.
-                    check(awaitNativeReply { initializeLocked(expected, options, progressOwner) }) { _failure.value ?: context.getString(R.string.toast_model_load_failed) }
+                    check(awaitNativeReply { initializeLocked(expected, options, progressOwner, modelOverride) }) {
+                        _failure.value ?: context.getString(R.string.toast_model_load_failed)
+                    }
+                    val model = modelOverride ?: modelManager.selected.value
                     val rules = if (app.settingsRepository.dictionaryEnabled.first()) app.dictionaryManager.rules.value else emptyList()
                     var diarize = speakerOverride ?: liveSpeakers?.state?.value ?: app.settingsRepository.diarizationEnabled.first()
                     liveSpeakers?.initialize(diarize)
                     val count = app.settingsRepository.speakerCount.first()
+                    val supportsSpeakers = count == 1 || model.supportsAutomaticSpeakerAlignment
+                    fun warnUnsupportedSpeakers() {
+                        liveSpeakers?.unavailable()
+                        onSpeakerUnavailable?.invoke(SpeakerWarning.UNSUPPORTED_MODEL)
+                    }
+                    if (diarize && !supportsSpeakers) {
+                        warnUnsupportedSpeakers()
+                        diarize = false
+                    }
                     val target = currentCoroutineContext()[QueueTranscriptTarget]
                     val speakerLabels = (1..8).map { number ->
                         val label = context.getString(R.string.speaker_label, number)
@@ -305,7 +335,7 @@ class RecognizerManager(
                         return ready
                     }
                     if (liveSpeakers == null && diarize) diarize = speakersAvailable()
-                    val hasSpeakerDecoder = liveSpeakers != null || diarize
+                    val hasSpeakerDecoder = supportsSpeakers && (liveSpeakers != null || diarize)
                     val sessionBackend = checkNotNull(recognizer)
                     val directory = File(context.cacheDir, "transcripts").apply { mkdirs() }
                     val store = TranscriptStore(target?.file ?: File.createTempFile("transcript-", ".txt", directory))
@@ -323,6 +353,7 @@ class RecognizerManager(
                             synchronized(stateLock) {
                                 if (sessions.containsKey(id)) {
                                     sessions.remove(id)
+                                    if (sessions.isEmpty()) signalSessionDrainLocked()
                                     activityOwnership.closeSession(id)
                                     refreshIdleTimerLocked()
                                 }
@@ -332,14 +363,20 @@ class RecognizerManager(
                     suspend fun <T> invokeBackend(action: (RecognitionBackend) -> T): T =
                         withSessionBackend(expected, id, options, capture, progressOwner, lease, action)
                     TranscriptionSession(store, StreamingCorrections(rules), onSegment, decode = { window ->
-                        invokeBackend { it.decodePlainWindow(window, modelManager.selected.value.isCustom) }
+                        invokeBackend { it.decodePlainWindow(window, model.usesOwnedAudio) }
                     }, onClosed = lease::close, onProcessed = onProcessed,
                         decodeSpeakers = if (hasSpeakerDecoder) { window -> invokeBackend { it.transcribeSpeakers(id, window, count, options) } } else null,
                         speakerLabel = { speaker -> speakerLabels.getOrElse(speaker) { unknownSpeaker } },
                         options = options,
                         // Hold the model lease through native EOF and use the same scheduling and activity ownership as other calls.
                         finishSpeakers = if (hasSpeakerDecoder) { { invokeBackend { it.finishSpeakers(id, options) } } } else null,
-                        speakerRequested = liveSpeakers?.let { { it.resolve(false) } },
+                        speakerRequested = liveSpeakers?.let { control ->
+                            {
+                                val requested = control.resolve(false)
+                                if (requested && !supportsSpeakers) warnUnsupportedSpeakers()
+                                requested && supportsSpeakers
+                            }
+                        },
                         speakerStart = ::speakersAvailable,
                         onSpeakersBypassed = { liveSpeakers?.unavailable(); onSpeakerUnavailable?.invoke(SpeakerWarning.PROCESSING_FAILED) },
                         checkpointFileWindows = target?.checkpointFileWindows == true,
@@ -369,7 +406,13 @@ class RecognizerManager(
             val result = try { action(backend) }
             catch (error: CancellationException) { throw error }
             catch (error: Exception) {
-                synchronized(stateLock) { if (expected == generation) { _failure.value = error.message; _isReady.value = false } }
+                synchronized(stateLock) {
+                    if (expected == generation) {
+                        loadedModelId = null
+                        _failure.value = error.message
+                        _isReady.value = false
+                    }
+                }
                 throw error
             }
             finally { synchronized(stateLock) { activityOwnership.finish(activityOperation) } }
@@ -457,6 +500,7 @@ class RecognizerManager(
             captures = MicrophoneSession.resetTargets()
             pending = sessions.values.toList()
             sessions.clear()
+            signalSessionDrainLocked()
             backend = detachLocked()
         }
         captures.forEach { it.reset() }
@@ -465,6 +509,11 @@ class RecognizerManager(
         Log.i(TAG, "Recognition worker and active sessions reset")
     }
     suspend fun release() { forceUnload() }
+    private fun signalSessionDrainLocked() {
+        sessionsDrained?.complete(Unit)
+        sessionsDrained = null
+    }
+
     private fun detachLocked(clearFailure: Boolean = true): RecognitionBackend? {
         cancelIdleTimerLocked()
         idlePolicy.setIdle(false)

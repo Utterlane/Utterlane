@@ -86,6 +86,7 @@ class NativeTernaryAndroidTest {
                             ModelBackend.SHERPA -> part.localName
                             ModelBackend.CRISP -> "${model.id}.gguf"
                             ModelBackend.TRANSCRIBE_CPP -> artifact.name
+                            ModelBackend.WHISTLE -> error("Whistle uses a separate native test fixture")
                         }
                         File(fixtures, sourceName).copyTo(target)
                     }

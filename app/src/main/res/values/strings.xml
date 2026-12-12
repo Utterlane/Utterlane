@@ -331,6 +331,10 @@
     <string name="model_redux_q2_description">Default compact Redux · CrispASR · Uses more RAM than TQ1 in the comparison test. Actual RAM use and speed vary by device.</string>
     <string name="model_redux_tq1_comparison">TQ1 is likely to be as fast as or slower than Q2_0; available for compatibility and lower memory use.</string>
     <string name="model_ternary_attribution">Moondream / NVIDIA · CC-BY-4.0 · Nairod785 ternary conversion · transcribe.cpp native runtime</string>
+    <string name="model_whistle_description">Offline, CPU-only. Detects English, German, French, Spanish, Italian, Dutch and Polish per segment. No translation or word timestamps.</string>
+    <string name="model_whistle_attribution">Whistle by Cactus Compute · Apache 2.0</string>
+    <string name="whistle_incomplete">Whistle could not finish this audio segment. Retry or choose another speech model.</string>
+    <string name="whistle_speakers_unavailable">Whistle does not support aligning words with speakers. Transcription continues without automatic speaker labels.</string>
     <string name="model_custom">Custom model…</string>
     <string name="model_custom_primary">Choose the main model file</string>
     <string name="model_custom_help">Select a CrispASR speech model (GGUF or Whisper GGML). Select its companion files together, then choose the main model below. Files are copied into the app. Compatibility and memory requirements depend on the model; use Load to validate it.</string>
@@ -375,6 +379,7 @@
     <string name="dialog_retained_info">This audio is saved in history and follows its retention policy.</string>
     <string name="dialog_retranscribe">Re-transcribe</string>
     <string name="dialog_same_model">With the same model</string>
+    <string name="dialog_current_model">With the model selected in Settings</string>
     <string name="dialog_save_audio">Save audio</string>
     <string name="dialog_save_history">Save to history — keep forever</string>
     <string name="dialog_share_audio">Share audio…</string>

@@ -62,6 +62,7 @@ internal fun TranscriptionDialog(model: TranscriptionDialogModel, onClose: () ->
         if (state.finished || state.exited || state.importCancelled) onEmpty()
     }
     val stats by app.settingsRepository.showTranscriptionStreamStatistics.collectAsStateWithLifecycle(initialValue = false)
+    val selectedModel by app.modelManager.selected.collectAsStateWithLifecycle()
     var audioMenu by remember { mutableStateOf(false) }
     var modelMenu by remember { mutableStateOf(false) }
     var beforeModel by remember { mutableStateOf("") }
@@ -97,8 +98,14 @@ internal fun TranscriptionDialog(model: TranscriptionDialogModel, onClose: () ->
                         if (jobControls == null || jobControls.stage == QueueStage.READY || jobControls.stage == QueueStage.FAILED) Box {
                             DialogAction(Icons.Outlined.Refresh, stringResource(R.string.dialog_retranscribe), "dialog_retranscribe",
                                 state.audio != null && !state.running && !busy, onClick = { modelMenu = true })
-                            DropdownMenu(modelMenu, { modelMenu = false }) {
-                                DropdownMenuItem(text = { Text(stringResource(R.string.dialog_same_model)) }, onClick = { modelMenu = false; model.enqueueRetry(onQueued = openRetry) })
+                             DropdownMenu(modelMenu, { modelMenu = false }) {
+                                 DropdownMenuItem(text = { Text(stringResource(R.string.dialog_same_model)) }, onClick = { modelMenu = false; model.enqueueRetry(onQueued = openRetry) })
+                                 if (model.canRetryWithCurrentModel(selectedModel.id)) {
+                                     DropdownMenuItem(text = { Text(stringResource(R.string.dialog_current_model)) }, onClick = {
+                                         modelMenu = false
+                                         model.enqueueRetry(useCurrentModel = true, onQueued = openRetry)
+                                     })
+                                 }
                                 DropdownMenuItem(text = { Text(stringResource(R.string.recording_choose_model)) }, onClick = {
                                     modelMenu = false; beforeModel = app.modelManager.selected.value.id
                                     chooser.launch(RecordingRecovery.modelIntent(context))
@@ -143,6 +150,8 @@ internal fun TranscriptionDialog(model: TranscriptionDialogModel, onClose: () ->
                             SpeakerWarning.PROCESSING_FAILED -> Text(
                                 stringResource(R.string.speaker_file_processing_failed), style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error)
+                            SpeakerWarning.UNSUPPORTED_MODEL -> Text(
+                                stringResource(R.string.whistle_speakers_unavailable), style = MaterialTheme.typography.bodySmall)
                             null -> Unit
                         }
                         if (state.partial) Text(stringResource(R.string.transcript_partial),

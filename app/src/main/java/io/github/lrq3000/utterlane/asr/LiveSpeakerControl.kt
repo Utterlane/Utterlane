@@ -3,7 +3,7 @@ package io.github.lrq3000.utterlane.asr
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-enum class SpeakerWarning { MODEL_NEEDED, PROCESSING_FAILED }
+enum class SpeakerWarning { MODEL_NEEDED, PROCESSING_FAILED, UNSUPPORTED_MODEL }
 
 /** One recording's request. A tap wins over late publication of the default. */
 class LiveSpeakerControl {

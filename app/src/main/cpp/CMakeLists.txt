@@ -54,3 +54,14 @@ target_include_directories(utterlane_crisp PRIVATE
     "${CRISP_SOURCE}/src" "${CRISP_SOURCE}/include" "${CRISP_SOURCE}/ggml/src")
 target_compile_options(utterlane_crisp PRIVATE -O3 -fvisibility=hidden)
 target_link_libraries(utterlane_crisp PRIVATE crispasr-lib log)
+
+add_library(utterlane_whistle SHARED
+    whistle/whistle_jni.cpp
+    whistle/engine/src/nd_cact.c
+    whistle/engine/src/nd_quant.c
+    whistle/engine/src/nd_tokenizer.c
+    whistle/engine/src/nd_whistle.c)
+set_target_properties(utterlane_whistle PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(utterlane_whistle PRIVATE whistle/engine/include)
+target_compile_options(utterlane_whistle PRIVATE -O3 -fvisibility=hidden)
+target_link_libraries(utterlane_whistle PRIVATE m)

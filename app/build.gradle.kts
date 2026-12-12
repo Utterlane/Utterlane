@@ -19,6 +19,10 @@ val copyCrispNotices = tasks.register<CopyCrispNotices>("copyCrispNotices") {
         include("LICENSE", "THIRD_PARTY_NOTICES.txt")
         into("crispasr")
     }
+    from("src/main/cpp/whistle/engine") {
+        include("LICENSE", "NOTICE")
+        into("native-licenses/whistle")
+    }
     into(outputDirectory)
     doFirst { check(source.resolve("THIRD_PARTY_NOTICES.txt").isFile) { "Run python tools/prepare_native.py first" } }
 }
@@ -57,7 +61,10 @@ android {
             abiFilters += "arm64-v8a"
         }
         externalNativeBuild {
-            cmake { targets += "utterlane_crisp"; arguments += "-DANDROID_STL=c++_static" }
+            cmake {
+                targets += listOf("utterlane_crisp", "utterlane_whistle")
+                arguments += "-DANDROID_STL=c++_static"
+            }
         }
     }
 

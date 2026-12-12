@@ -76,6 +76,8 @@ class TranscriptionDialogModel(private val app: UtterlaneApp, val input: DialogI
     private var chosenModel = input.modelName
     private var resultModelId: String? = input.modelId
     private var lastRequestedModelId: String? = input.modelId
+    internal fun canRetryWithCurrentModel(currentModelId: String): Boolean =
+        lastRequestedModelId?.let { it != currentModelId } == true
     @Volatile private var resultMetadata = input.metadata ?: TranscriptMetadata()
     /** Snapshot for a retained owner/journal; it survives disappearance of audio. */
     val metadata: TranscriptMetadata get() = resultMetadata
@@ -308,13 +310,14 @@ class TranscriptionDialogModel(private val app: UtterlaneApp, val input: DialogI
                     app.recordingHistory.acquire(audioId, protectFromPruning = true).use { audioLease ->
                         processing = app.recordingHistory.beginProcessing(audioId)
                         app.modelManager.initializeSelection()
-                        val selected = lastRequestedModelId
-                        if (!useCurrentModel && selected != null && app.modelManager.selected.value.id != selected) {
-                            val definition = CustomModelManifest.load(app.filesDir, selected) ?: ModelCatalog.find(selected)
-                            check(definition.id == selected) { "The previous model is unavailable; choose another model" }
-                            app.recognizerManager.selectModel(definition)
+                        val currentModel = app.modelManager.selected.value
+                        val requestedId = lastRequestedModelId.takeUnless { useCurrentModel }
+                        val requestedModel = if (requestedId == null || requestedId == currentModel.id) currentModel else {
+                            checkNotNull(CustomModelManifest.load(app.filesDir, requestedId) ?: ModelCatalog.findOrNull(requestedId)) {
+                                "The previous model is unavailable; choose another model"
+                            }
                         }
-                        lastRequestedModelId = app.modelManager.selected.value.id
+                        lastRequestedModelId = requestedModel.id
                         val source = app.recordingHistory.processingAudio(app.recordingHistory.get(audioId))
                         val gain = io.github.lrq3000.utterlane.audio.TranscriptionGain(
                             source.microphone?.gain ?: io.github.lrq3000.utterlane.audio.PcmGainMode.OFF)
@@ -342,7 +345,7 @@ class TranscriptionDialogModel(private val app: UtterlaneApp, val input: DialogI
                         session = app.recognizerManager.createSession(options, onProcessed = { end, ms -> metrics.processed((resumeAt ?: 0L) + end, ms) },
                              speakerOverride = input.fileOptions?.speakerLabels ?: source.fileSpeakerLabels, onSpeakerUnavailable = { warning ->
                                  mutable.update { it.copy(speakerWarning = warning) }
-                            }) {
+                            }, modelOverride = requestedModel) {
                             val current = checkNotNull(session)
                             // A checkpoint taken while processing must describe
                             // already-committed labels, including partial results.
@@ -355,8 +358,8 @@ class TranscriptionDialogModel(private val app: UtterlaneApp, val input: DialogI
                         mustDrainSpeakerLookahead = created.requiresSpeakerDrain
                         currentCoroutineContext().ensureActive()
                         fileProgress.start(created.hasSpeakerFinalization)
-                        chosenModel = app.modelManager.selected.value.name
-                        resultModelId = app.modelManager.selected.value.id
+                        chosenModel = requestedModel.name
+                        resultModelId = requestedModel.id
                         lastRequestedModelId = resultModelId
                           if (resumeAt != null && (resumeAt > 0L || created.store.source.completion == TranscriptCompletion.INCOMPLETE))
                               created.store.resumeTranscription(audioId, checkNotNull(resultModelId))

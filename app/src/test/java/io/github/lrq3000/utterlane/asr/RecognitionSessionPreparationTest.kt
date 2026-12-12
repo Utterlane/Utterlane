@@ -25,6 +25,23 @@ class RecognitionSessionPreparationTest {
         queuedSnapshot(supplied = true)
     }
 
+    @Test fun waitingForAnIncompatibleSessionLetsItsNativeCallsFinish(): Unit = runBlocking {
+        val queue = RecognitionCallQueue()
+        val draining = CompletableDeferred<Unit>()
+        val options = RuntimeOptions()
+        val preparation = RecognitionSessionPreparation(queue) { options }
+        val live = async(start = CoroutineStart.UNDISPATCHED) {
+            preparation.prepare(options, waitForLease = { draining.takeUnless { it.isCompleted } }) { it }
+        }
+        try {
+            assertFalse(live.isCompleted)
+            withTimeout(2000) { queue.withTurn { draining.complete(Unit) } }
+            assertSame(options, withTimeout(2000) { live.await() })
+        } finally {
+            live.cancelAndJoin()
+        }
+    }
+
     private suspend fun queuedSnapshot(supplied: Boolean): Unit = coroutineScope {
         val entryOptions = RuntimeOptions(diagnostics = false, asrThreads = 2, inferenceStallSeconds = 10)
         val preferences = MutableStateFlow(entryOptions)
