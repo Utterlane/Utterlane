@@ -45,7 +45,9 @@ def main(output, espeak):
     french = synthesize(output, espeak, "fr2", "fr-fr", 150, "Bonjour. Nous sommes à Paris. Le café est fermé.")
     dense = synthesize(output, espeak, "dense", "en-us", 171,
                        "The farmer went to the market early in the morning. She bought apples, fresh bread and a basket of pears. The last thing she carried home was a bright green umbrella.")
-    for stem, pcm in [("alice", alice), ("short", short), ("fr2", french), ("dense", dense)]:
+    repeated = synthesize(output, espeak, "repeated-words", "en-us", 150,
+                          "Blue, blue, blue, blue, blue, blue, blue, blue.")
+    for stem, pcm in [("alice", alice), ("short", short), ("fr2", french), ("dense", dense), ("repeated-words", repeated)]:
         (output / f"{stem}.pcm").write_bytes(pcm)
     # One-second gaps allow the normal segmenter to keep the separate languages apart.
     silence = bytes(RATE * 2)

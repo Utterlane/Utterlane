@@ -45,7 +45,7 @@ static void *read_file(const char *path, size_t *size)
 int main(int argc, char **argv)
 {
     if (argc != 4) {
-        fprintf(stderr, "usage: whistle_native_smoke model.cact clip.pcm expected-text\n");
+        fprintf(stderr, "usage: whistle_native_smoke model.cact clip.pcm expected-text|--expect-loop\n");
         return 2;
     }
     size_t model_size = 0, pcm_size = 0;
@@ -89,6 +89,11 @@ int main(int argc, char **argv)
 #endif
     int limited = nd_whistle_decode(&recognizer, encoded, frames, -1, ids, 1);
     int tokens = nd_whistle_decode(&recognizer, encoded, frames, -1, ids, 320);
+    if (strcmp(argv[3], "--expect-loop") == 0) {
+        printf("limit=%d repeated-speech=%d\n", limited, tokens);
+        status = limited == -2 && tokens == -3 ? 0 : 1;
+        goto cleanup;
+    }
     char text[32768];
     char tiny_text[1];
     if (tokens <= 0 || nd_whistle_detok(&recognizer, ids, (uint32_t)tokens, text, sizeof(text)) < 0) {
