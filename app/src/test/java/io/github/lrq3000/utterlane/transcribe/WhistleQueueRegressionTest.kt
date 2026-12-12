@@ -45,6 +45,7 @@ class WhistleQueueRegressionTest {
     private var gateDecode = 0
     private var gateLiveLoad = false
     private var whistleInstalled = true
+    private var onWhistleSessionEnd: () -> Unit = {}
     private lateinit var recognizer: RecognizerManager
     private var liveSession: Deferred<TranscriptionSession>? = null
 
@@ -78,6 +79,10 @@ class WhistleQueueRegressionTest {
                     if (call == gateDecode) check(releaseDecode.await(15, TimeUnit.SECONDS))
                     whistleSamples.addAndGet(samples.size)
                     return WindowResult(emptyArray(), floatArrayOf(), "segment$call")
+                }
+
+                override fun endSession(sessionId: Long) {
+                    if (model == whistle) onWhistleSessionEnd()
                 }
 
                 override fun close() { loaded.compareAndSet(model.id, null) }
@@ -125,6 +130,59 @@ class WhistleQueueRegressionTest {
         assertEquals(1, Regex("\\bsegment1\\b").findAll(text).count())
         assertEquals(44 * 16000, whistleSamples.get())
         assertEquals(selected.id, app.modelManager.selected.value.id)
+    }
+
+    @Test fun serviceCancellationBeforeDispatcherReadbackPreservesSealedLiveYield() {
+        gateDecode = 2
+        val file = enqueue(seconds = 44, model = whistle.id)
+        val serviceJob = SupervisorJob()
+        val serviceScope = CoroutineScope(serviceJob + Dispatchers.Main.immediate)
+        val atCancellation = AtomicReference<Pair<QueueStage, Long?>>()
+        var idle = false
+        onWhistleSessionEnd = {
+            // The producer has synced its text and published pausedAt, but cannot yet finish for the dispatcher's join.
+            atCancellation.set(record(file.id).stage to queue.active.value?.second?.pausedAt)
+            serviceScope.cancel()
+        }
+        try {
+            queue.run(serviceScope) { idle = true }
+            await("Whistle did not reach its second window") { whistleCalls.get() == 2 }
+            startLive()
+            releaseDecode.countDown()
+            await("Canceled queue service did not finish its journal write") { serviceJob.isCompleted }
+            onWhistleSessionEnd = {}
+
+            val (stage, offset) = checkNotNull(atCancellation.get())
+            assertEquals(QueueStage.PROCESSING, stage)
+            assertTrue("The producer must already have sealed a non-empty prefix", offset != null && offset in 1 until 44L * 16000)
+            assertFalse("A canceled runner must not execute its normal idle callback", idle)
+            val target = queue.target(file.id)
+            val prefix = target.readText()
+            assertTrue(prefix.contains("segment1"))
+            assertEquals(TranscriptCompletion.INCOMPLETE, TranscriptSource.read(target).completion)
+            val reopened = QueueJournal(queue.resultsDirectory.parentFile!!).find(file.id)!!
+            assertEquals("Service cancellation must park the sealed checkpoint", QueueStage.PAUSED, reopened.stage)
+            assertTrue(reopened.checkpointed)
+            assertEquals(offset, reopened.resumeSamples)
+            assertEquals(file.audio, reopened.audio)
+            assertEquals(whistle.id, reopened.modelId)
+            assertEquals(offset, runBlocking { queue.input(file.id) }?.pausedSamples)
+
+            awaitLive()
+            closeLive()
+            assertEquals(QueueStage.PAUSED, record(file.id).stage)
+            queue.resume(file.id)
+            await("Explicit Continue did not requeue the checkpoint") { record(file.id).stage == QueueStage.WAITING }
+            startQueue()
+            await("Replacement runner did not finish the checkpoint") { record(file.id).stage.reviewable }
+            assertEquals(QueueStage.READY, record(file.id).stage)
+            val result = target.readText()
+            assertTrue(result.startsWith(prefix))
+            assertEquals(1, Regex("\\bsegment1\\b").findAll(result).count())
+            assertEquals(44 * 16000, whistleSamples.get())
+        } finally {
+            serviceScope.cancel()
+        }
     }
 
     @Test fun conflictingRetryWaitsForExternalLiveLeaseAndSameModelStillRuns() {

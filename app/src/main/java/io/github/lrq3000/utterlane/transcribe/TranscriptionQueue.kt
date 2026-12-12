@@ -333,6 +333,7 @@ internal class TranscriptionQueue(private val app: UtterlaneApp) {
     fun run(serviceScope: CoroutineScope, idle: () -> Unit) {
         if (runner?.isActive == true) { changed.trySend(Unit); return }
         runner = serviceScope.launch {
+            val runnerJob = coroutineContext.job
             init.await()
             withContext(Dispatchers.IO) { app.modelManager.initializeSelection() }
             val liveModels = app.recognizerManager.liveModels
@@ -344,7 +345,7 @@ internal class TranscriptionQueue(private val app: UtterlaneApp) {
                     val currentModel = selected.value.id
                     val row = if (isQuitting) null else nextEligibleFile(snapshot, currentModel, liveModels.value.leases.values)
                     if (row != null) {
-                        val job = launch(start = CoroutineStart.LAZY) { process(row, currentModel) }
+                        val job = launch(start = CoroutineStart.LAZY) { process(row, currentModel, runnerJob) }
                         executing = row.id to job
                         try { job.start(); job.join() } finally { executing = null }
                         continue
@@ -359,7 +360,7 @@ internal class TranscriptionQueue(private val app: UtterlaneApp) {
             idle()
         }
     }
-    private suspend fun process(selection: QueueRecord, currentModel: String) {
+    private suspend fun process(selection: QueueRecord, currentModel: String, runnerJob: Job) {
         var row = selection
         val notices = QueueNotifications(app)
         val owner = object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }
@@ -423,6 +424,13 @@ internal class TranscriptionQueue(private val app: UtterlaneApp) {
         finally {
             withContext(NonCancellable) {
                 worker?.cancelOperation(manualStop = rows.value.any { it.id == row.id && it.stage == QueueStage.STOPPING })
+                // Service cancellation can skip readback even after the producer synced a prefix. Read its sealed offset after joining it.
+                val sealedCheckpoint = worker?.pausedAt
+                if (!runnerJob.isActive && sealedCheckpoint != null && terminal != QueueStage.READY) {
+                    checkpoint = sealedCheckpoint
+                    terminal = QueueStage.PAUSED
+                    message = null
+                }
                 current.value = null
                 owner.viewModelStore.clear()
                 if (claimed) withContext(Dispatchers.IO) {
@@ -430,8 +438,8 @@ internal class TranscriptionQueue(private val app: UtterlaneApp) {
                         val stopped = it.stage == QueueStage.STOPPING
                         val result = it.copy(stage = if (stopped && terminal != QueueStage.READY) QueueStage.STOPPED else terminal,
                             message = message.takeUnless { stopped }, resumeSamples = checkpoint ?: 0L, checkpointed = checkpoint != null)
-                        // Pause, Stop and Quit win over automatic redispatch. Use the latest journal state, not the producer's earlier observation.
-                        if (!deferredForLive || it.stage != QueueStage.PROCESSING || isQuitting) result
+                        // Pause, Stop, Quit and service shutdown win over automatic redispatch.
+                        if (!runnerJob.isActive || !deferredForLive || it.stage != QueueStage.PROCESSING || isQuitting) result
                         else if (result.resumeSamples > row.resumeSamples) result.continued()
                         else result.copy(stage = QueueStage.WAITING, message = null)
                     }
