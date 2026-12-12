@@ -265,14 +265,16 @@ class RecognizerManager(
 
     internal suspend fun createLiveSession(options: RuntimeOptions, speakerControl: LiveSpeakerControl, capture: CaptureAdmission.Lease,
         onProcessed: (Long, Long) -> Unit, onSpeakerUnavailable: (SpeakerWarning) -> Unit,
+        privateCommand: Boolean = false,
         onSegment: suspend (String) -> Unit): TranscriptionSession =
         createSessionWithOptions(options, onProcessed, onSegment, onSpeakerUnavailable = onSpeakerUnavailable,
-            liveSpeakers = speakerControl, capture = capture)
+            speakerOverride = false.takeIf { privateCommand }, liveSpeakers = speakerControl.takeUnless { privateCommand },
+            capture = capture, privateCommand = privateCommand)
 
     private suspend fun createSessionWithOptions(providedOptions: RuntimeOptions?, onProcessed: (Long, Long) -> Unit,
         onSegment: suspend (String) -> Unit, speakerOverride: Boolean? = null,
         onSpeakerUnavailable: ((SpeakerWarning) -> Unit)? = null, liveSpeakers: LiveSpeakerControl? = null,
-        capture: CaptureAdmission.Lease? = null): TranscriptionSession = withModelOperation { expected ->
+        capture: CaptureAdmission.Lease? = null, privateCommand: Boolean = false): TranscriptionSession = withModelOperation { expected ->
         val owner = currentCoroutineContext()[Job]
         val progressOwner = capture ?: owner
         var created: TranscriptionSession? = null
@@ -283,7 +285,7 @@ class RecognizerManager(
                     // Preparation, segmentation, attribution and diagnostic activity all
                     // consume the same entry-point snapshot, including while queued.
                     check(awaitNativeReply { initializeLocked(expected, options, progressOwner) }) { _failure.value ?: context.getString(R.string.toast_model_load_failed) }
-                    val rules = if (app.settingsRepository.dictionaryEnabled.first()) app.dictionaryManager.rules.value else emptyList()
+                    val rules = if (!privateCommand && app.settingsRepository.dictionaryEnabled.first()) app.dictionaryManager.rules.value else emptyList()
                     var diarize = speakerOverride ?: liveSpeakers?.state?.value ?: app.settingsRepository.diarizationEnabled.first()
                     liveSpeakers?.initialize(diarize)
                     val count = app.settingsRepository.speakerCount.first()
@@ -307,8 +309,10 @@ class RecognizerManager(
                     if (liveSpeakers == null && diarize) diarize = speakersAvailable()
                     val hasSpeakerDecoder = liveSpeakers != null || diarize
                     val sessionBackend = checkNotNull(recognizer)
-                    val directory = File(context.cacheDir, "transcripts").apply { mkdirs() }
-                    val store = TranscriptStore(target?.file ?: File.createTempFile("transcript-", ".txt", directory))
+                    // Private command text is never in the directory exposed by ordinary dictation recovery.
+                    val directory = File(context.cacheDir, if (privateCommand) "assistant-working-text" else "transcripts").apply { mkdirs() }
+                    val store = TranscriptStore(target?.file?.takeUnless { privateCommand }
+                        ?: File.createTempFile("transcript-", ".txt", directory))
                     val id = sessionIds.incrementAndGet()
                     synchronized(stateLock) {
                         if (expected != generation) {

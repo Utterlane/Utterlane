@@ -1,0 +1,46 @@
+# Floating microphone Assistant spike
+
+This is a local debug prototype. It starts at the explicitly designated default-tracking commit `16910cbf31dd69000f83b87bf24e4f1058ce1c24` (version 2.7.0, code 242). The live default branch was one commit ahead at `22918bfaf30c96e6955a3af08e8808f166f50e17`. The public delta updates links, documentation, About/Settings links and matching tests, and version metadata to 2.7.1/243; it does not change the floating microphone, capture, queue, native pins, or debug application-ID mechanism. The spike does not pull or incorporate that delta.
+
+## Verified local build
+
+- Package `io.github.lrq3000.utterlane.assistantpoc`, version `2.7.0` (`242`), minimum API 26, target API 36, `arm64-v8a`. Android build-tools 36 verified APK Signature Scheme v2 and the isolated worker declaration; there is no phone-call permission. The APK is 78,883,352 bytes, SHA-256 `7afe783282fac29b494c25d10c86d19fe03a8c5ba30cff2d260bbd6ff38eb2e2`.
+- The retained file is `qa-artifacts/assistant-poc/7afe783282fac29b494c25d10c86d19fe03a8c5ba30cff2d260bbd6ff38eb2e2/Utterlane-assistant-poc.apk` relative to the prototype worktree. The signed package contains neither optional weights nor the optional native bridge.
+- The offline Gradle batch built the APK and compiled Android instrumentation. JVM XML reports: floating mic 59, placement 4, queue transfer 5, and proposal/fallback 4; all 72 passed, zero skipped. These are JVM or Android simulation checks. They do not prove on-device rendering, actual capture, editor/clipboard behavior, inference, or dialer launch.
+- The exact three optional native inputs were not found in the inspected project and standard model caches. The optional native link, library load, real inference and end-to-end dialer path remain unverified. No guest was claimed: the potentially compatible Android 9 pool record disagreed with its consumer/status records, and no existing compatible AVD was both available and released.
+
+## Try it
+
+1. Install the `.assistantpoc` debug APK on a compatible ARM64 Android device or a specifically assigned ARM64-capable test guest. This is a separate application; set up normal offline speech recognition in it using an approved local model. The action model does not replace speech recognition.
+2. In **Settings → Voice input → Floating mic**, grant the microphone/overlay permissions and enable the floating mic. Open **Assistant call alias** and enter `my wife` and your chosen number. In synthetic QA use `+1 202 555 0101` and never press Call.
+3. Default **Transcribe** still types into the focused editor (with its existing fallback). For Assistant, hold the floating mic still until two circular icons fan out, slide to the sparkle, then release. Selection does not record; the next tap opens the shared recording panel. Say “call my wife” and tap Done. A supported live result opens Android's dialer with the preconfigured number and leaves the Call button to the user. Tap the mic after switching back to the microphone icon to dictate again. An immediate drag still repositions and can reach the existing dismiss target; a hold released away from either icon or cancelled leaves the mode alone.
+4. Try an unrecognized or negated utterance, dismiss an in-progress command, and try without the optional model bundle. None should open the dialer, type, or copy the command. The Assistant passes only final command text to its isolated worker. The alias number is stored outside automatic backup and does not go to the model. The command scratch transcript is not available in history or recovery. Original audio follows the app's local history/recovery controls; reviewing it does not replay the action. Dismissing an Assistant take checkpoints audio through recovery without submitting a transcribable command to the background queue.
+
+## Build the local APK
+
+Use the [normal pinned Android build inputs](../../development.md#build-from-source) and the existing Gradle cache. The build does not fetch the optional artifacts. With `assistantRuntimeDir` omitted, the APK contains the menu and isolated app routing; Assistant reports that the model is missing. To package the real local runtime, supply the following three exact files together in an existing local directory, under the listed basenames. Gradle rejects a mismatched SHA-256.
+
+| Input | Upstream revision and asset | Bytes | SHA-256 |
+|---|---|---:|---|
+| `needle3.cact` | [Pinned model weights](https://huggingface.co/Cactus-Compute/needle3/blob/d6c7d6a2e9655505e0f8e23339356dd1705900eb/needle3.cact) | 35,335,380 | `c9d915eca282ed42d1a09b143b592adb4cc6744ffe2d294adf5cfc5548170c38` |
+| `libcactus.a` | [Pinned Android ARM64 4.2.2 library](https://huggingface.co/Cactus-Compute/cactus/blob/7a7cdaecce37d83bea9060a1b8be81daba02c00c/releases/4.2.2/android-arm64/libcactus.a) | 3,455,054 | `c46f6455475f7af2c03490ad4f2723f5fe928c90096e1b23aaec4b00493b59ea` |
+| `cactus.h` | [Pinned Android ARM64 4.2.2 header](https://huggingface.co/Cactus-Compute/cactus/blob/7a7cdaecce37d83bea9060a1b8be81daba02c00c/releases/4.2.2/android-arm64/cactus.h) | 1,878 | `79d1afac0ae2945590b55253de71a69c4e8ac79bd4e7d5d53bafd4ece36bab1b` |
+
+Both use Apache-2.0. The optional bundle includes the license text. The [runtime manifest](https://huggingface.co/Cactus-Compute/cactus/blob/7a7cdaecce37d83bea9060a1b8be81daba02c00c/releases/4.2.2/manifest.json) declares source commit `c5cd318b12aa2aa18192977a0b4ebccc70772e2d`; no independent source-to-binary rebuild was established. This path is for local evaluation.
+
+```powershell
+.\gradlew.bat :app:assembleDebug "-PqaApplicationIdSuffix=.assistantpoc" --offline
+.\gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest "-PqaApplicationIdSuffix=.assistantpoc" "-PassistantRuntimeDir=C:\path\to\verified\inputs" --offline
+```
+
+The second command stores the weights uncompressed inside the APK and links the library into a separate JNI bridge in the APK. The bridge runs in a non-exported isolated process and refuses to load if that process has internet permission. It does not use cloud inference, supply a phone number to the model, or execute a tool returned by the model. Only the main app validates a single, grounded proposal and may start `ACTION_DIAL`.
+
+## Android verification after approval
+
+On the exclusively claimed synthetic guest, disconnect networking (airplane mode with Wi-Fi off), verify the APK identity, and run:
+
+```powershell
+adb -s VERIFIED_EMULATOR_SERIAL shell am instrument -w -e offlineAssistant true -e class io.github.lrq3000.utterlane.AssistantModelAndroidTest io.github.lrq3000.utterlane.assistantpoc.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+That instrumentation exercises the real isolated model service with affirmative, negated, and unrelated text, then checks the exact dial intent without opening a dialer. It cannot prove the overlay, speech recognition, or activity launch. Also run the floating mic sequence above with an approved synthetic voice fixture, an empty focused test editor, and a clipboard sentinel. Observe the actual rotary menu and dialer, cancellation and off-target release, no text/clipboard changes in Assistant, and normal insertion after switching back. Stop at the populated dialer.

@@ -61,7 +61,9 @@ class FloatingMicService : Service() {
     private lateinit var floatingView: View
     private lateinit var micButton: ImageView
     private lateinit var appearance: FloatingMicAppearance
+    private lateinit var modeMenu: FloatingModeMenu
     private lateinit var layoutParams: WindowManager.LayoutParams
+    private var mode = FloatingMode.TRANSCRIBE
 
     private var microphoneSession: StreamingDictationOverlay? = null
 
@@ -183,6 +185,7 @@ class FloatingMicService : Service() {
         floatingView = LayoutInflater.from(this).inflate(R.layout.floating_mic, null)
         micButton = floatingView.findViewById(R.id.floating_mic_button)
         appearance = FloatingMicAppearance(micButton)
+        modeMenu = FloatingModeMenu(this, windowManager)
         updateMicButtonState()
         serviceScope.launch {
             UtterlaneApp.instance.settingsRepository.themeMode.collect { mode ->
@@ -237,6 +240,16 @@ class FloatingMicService : Service() {
                 val hit = isOverDismissTarget(displayGeometry())
                 if (hit) hideFloatingMic()
                 hit
+            },
+            onHold = ::showModeMenu,
+            onHoldMove = modeMenu::highlight,
+            onHoldEnd = { x, y ->
+                modeMenu.finish(x, y)?.takeIf { it != mode }?.let {
+                    mode = it
+                    appearance.cancelFeedback()
+                    updateMicButtonState()
+                    showToast(getString(it.label))
+                }
             }
         )
         micButton.setOnClickListener { toggleRecording() }
@@ -320,6 +333,14 @@ class FloatingMicService : Service() {
         geometry.physicalLeft(layoutParams.x, layoutParams.width, floatingView.layoutDirection == View.LAYOUT_DIRECTION_RTL) + layoutParams.width / 2f,
         layoutParams.y + layoutParams.height / 2f, micButton.layoutParams.width / 2f)
 
+    private fun showModeMenu(): Boolean {
+        if (hiding || !floatingAttached || !micButton.isEnabled || microphoneSession != null) return false
+        val geometry = displayGeometry()
+        val left = geometry.physicalLeft(layoutParams.x, layoutParams.width, floatingView.layoutDirection == View.LAYOUT_DIRECTION_RTL)
+        modeMenu.show(geometry, left + layoutParams.width / 2, layoutParams.y + layoutParams.height / 2, micButton.layoutParams.width / 2)
+        return true
+    }
+
     private fun hideFloatingMic() {
         if (hiding) return
         hiding = true
@@ -391,7 +412,8 @@ class FloatingMicService : Service() {
             Log.i(TAG, "Capture session will initialize the selected model")
         }
 
-        val target = TextInjectionService.instance?.captureStreamingTarget() ?: StreamingTextTarget(this) { false }
+        val target = if (mode == FloatingMode.ASSISTANT) null
+        else TextInjectionService.instance?.captureStreamingTarget() ?: StreamingTextTarget(this) { false }
         tappedToFinish = false
         try {
             microphoneSession = StreamingDictationOverlay(this, serviceScope, target,
@@ -446,7 +468,7 @@ class FloatingMicService : Service() {
         if (showFeedback) appearance.saved()
     }
 
-    private fun updateMicButtonState() = appearance.show(isRecording.get(), themeMode)
+    private fun updateMicButtonState() = appearance.show(isRecording.get(), themeMode, mode)
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)

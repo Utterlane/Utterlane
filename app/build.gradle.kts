@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -6,10 +8,46 @@ plugins {
 val sherpaOnnxVersion = "1.12.23"
 val aarFile = layout.projectDirectory.file("libs/sherpa-onnx-$sherpaOnnxVersion.aar").asFile
 
+// Explicit local-only input. The normal dependency graph contains no model or runtime download.
+val assistantRuntimeDir = providers.gradleProperty("assistantRuntimeDir").orNull?.let { directory ->
+    val path = File(directory)
+    require(path.isAbsolute && path.isDirectory) { "assistantRuntimeDir must be an absolute directory" }
+    val files = mapOf(
+        "needle3.cact" to "c9d915eca282ed42d1a09b143b592adb4cc6744ffe2d294adf5cfc5548170c38",
+        "libcactus.a" to "c46f6455475f7af2c03490ad4f2723f5fe928c90096e1b23aaec4b00493b59ea",
+        "cactus.h" to "79d1afac0ae2945590b55253de71a69c4e8ac79bd4e7d5d53bafd4ece36bab1b"
+    )
+    for ((name, expected) in files) {
+        val source = path.resolve(name)
+        require(source.isFile) { "Missing Assistant input: $name" }
+        val sha = MessageDigest.getInstance("SHA-256")
+        source.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val size = input.read(buffer)
+                if (size < 0) break
+                sha.update(buffer, 0, size)
+            }
+        }
+        val actual = sha.digest().joinToString("") { "%02x".format(it) }
+        require(actual == expected) { "Unexpected SHA-256 for Assistant input: $name" }
+    }
+    path
+}
+
 abstract class CopyCrispNotices : Sync() {
     // A task-owned output keeps the producer attached to AGP's generated assets.
     @get:OutputDirectory
     abstract val outputDirectory: DirectoryProperty
+}
+
+val copyAssistantAssets = assistantRuntimeDir?.let { path ->
+    tasks.register<CopyCrispNotices>("copyAssistantAssets") {
+        outputDirectory.set(layout.buildDirectory.dir("generated/assistantAssets"))
+        into(outputDirectory)
+        from(path.resolve("needle3.cact")) { into("assistant") }
+        from(rootProject.file("LICENSE")) { into("assistant"); rename { "LICENSE.txt" } }
+    }
 }
 
 val copyCrispNotices = tasks.register<CopyCrispNotices>("copyCrispNotices") {
@@ -83,6 +121,10 @@ android {
             // Optional local QA identity prevents parallel emulator runs replacing
             // each other's data. A persisted QA property cannot rename releases.
             applicationIdSuffix = providers.gradleProperty("qaApplicationIdSuffix").getOrElse("")
+            if (assistantRuntimeDir != null) externalNativeBuild.cmake {
+                targets += "utterlane_assistant"
+                arguments += "-DUTTERLANE_ASSISTANT_RUNTIME_DIR=${assistantRuntimeDir.invariantSeparatorsPath}"
+            }
         }
         release {
             if (hasSigning) signingConfig = signingConfigs.getByName("release")
@@ -118,6 +160,7 @@ android {
     externalNativeBuild {
         cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" }
     }
+    if (assistantRuntimeDir != null) androidResources.noCompress += "cact"
 
     packaging {
         resources {
@@ -133,6 +176,8 @@ androidComponents {
     onVariants { variant ->
         // AGP 9 distinguishes generated assets and carries their producer dependency.
         variant.sources.assets?.addGeneratedSourceDirectory(copyCrispNotices) { it.outputDirectory }
+        if (variant.buildType == "debug" && copyAssistantAssets != null)
+            variant.sources.assets?.addGeneratedSourceDirectory(copyAssistantAssets) { it.outputDirectory }
     }
 }
 

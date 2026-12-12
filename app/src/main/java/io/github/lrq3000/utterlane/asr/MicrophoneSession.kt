@@ -23,7 +23,8 @@ class MicrophoneSession(
     private val recorder: AudioCapture = AudioRecorder(),
     private val onSessionClosed: () -> Unit = {},
     private val keepResultAudio: Boolean = false,
-    private val openRecoveryOnFailure: Boolean = true
+    private val openRecoveryOnFailure: Boolean = true,
+    private val privateCommand: Boolean = false
 ) {
     companion object {
         private val admission = CaptureAdmission()
@@ -119,15 +120,15 @@ class MicrophoneSession(
                 try { withContext(Dispatchers.Main) { app.audioPlayback.pauseForCapture() } }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) { Log.w("MicrophoneSession", "Could not pause app playback; continuing microphone capture", e) }
-                archival = app.archival.producer(userInitiated = true)
+                if (!privateCommand) archival = app.archival.producer(userInitiated = true)
                 activityObserver = app.recognizerManager.observeSessionActivity(this, captureLease, metrics::recognition)
                 // Capture, queue and every wake reopen retain one immutable snapshot.
                 // Preferences changed during recording take effect only next session.
                 val captureOptions = app.settingsRepository.runtimeOptions.first()
                 // Initialize the control without waiting for model preparation or delaying microphone capture.
-                launch { speakerControl.initialize(app.settingsRepository.diarizationEnabled.first()) }
+                launch { speakerControl.initialize(!privateCommand && app.settingsRepository.diarizationEnabled.first()) }
                 // A short take might not reach an ASR window before Stop. Surface known missing models as soon as labels are requested, without verifying weights on the capture path.
-                speakerAvailabilityObserver = launch {
+                if (!privateCommand) speakerAvailabilityObserver = launch {
                     try {
                         if (app.settingsRepository.speakerCount.first() != 1) {
                             kotlinx.coroutines.flow.combine(speakerControl.state, app.diarizationModels.downloadState) { requested, model ->
@@ -151,10 +152,12 @@ class MicrophoneSession(
                 metrics.preparing(true)
                 val retention = app.settingsRepository.audioHistoryRetention.first()
                 val automaticHistory = app.settingsRepository.audioHistoryEnabled.first()
-                val saveTranscripts = app.settingsRepository.transcriptHistoryEnabled.first() || archival?.textPlan != null
+                val saveTranscripts = !privateCommand &&
+                    (app.settingsRepository.transcriptHistoryEnabled.first() || archival?.textPlan != null)
                 val textRetention = app.settingsRepository.transcriptHistoryRetention.first()
-                val requestedQuality = if (automaticHistory && retention != io.github.lrq3000.utterlane.history.HistoryRetention.NONE)
-                    archival.settings.quality else io.github.lrq3000.utterlane.archive.AudioQuality()
+                val requestedQuality = archival?.settings?.quality
+                    ?.takeIf { automaticHistory && retention != io.github.lrq3000.utterlane.history.HistoryRetention.NONE }
+                    ?: io.github.lrq3000.utterlane.archive.AudioQuality()
                 phase = SessionFailure.Kind.AUDIO
                 val actualFormat = recorder.configureFormat(requestedQuality.capture, captureOptions)
                 var actualQuality = requestedQuality.copy(sampleRate = actualFormat.sampleRate, channels = actualFormat.channels)
@@ -179,7 +182,7 @@ class MicrophoneSession(
                     }
                 }
                 archival?.audio(saved.entry.id)
-                if (actualQuality.encoding && !archival.encode(saved.entry.id))
+                if (actualQuality.encoding && archival?.encode(saved.entry.id) != true)
                     saved.rolling?.preservePcm("Compression could not start; original PCM capture is being preserved")
                 lease = app.recordingHistory.acquire(saved.entry.id)
                 saved.rolling?.let { spool ->
@@ -227,12 +230,12 @@ class MicrophoneSession(
                             // a reader's submitted offset, behind durable progress.
                             saved.rolling?.commitAsr(samples, (16000 * (captureOptions.asrWindowSeconds +
                                 captureOptions.asrLeftContextSeconds + captureOptions.asrRightContextSeconds)).toLong())
-                        }, onSpeakerUnavailable = { reason ->
+                        }, privateCommand = privateCommand, onSpeakerUnavailable = { reason ->
                             if (reason == SpeakerWarning.MODEL_NEEDED) metrics.speakerModelNeeded()
                             else scope.launch(Dispatchers.Main) { if (!cancelled) onWarning(context.getString(R.string.live_speakers_unavailable)) }
                         }) { delta ->
                             speakerLabels = session!!.hasSpeakerLabels
-                            if (!cancelled) withContext(Dispatchers.Main) { onText(delta, session!!.store) }
+                            if (!cancelled && !privateCommand) withContext(Dispatchers.Main) { onText(delta, session!!.store) }
                         }
                         phase = SessionFailure.Kind.INFERENCE
                         session!!.store.beginTranscription(TranscriptSource(saved.entry.id,
@@ -372,7 +375,7 @@ class MicrophoneSession(
                             SessionFailure(SessionFailure.Kind.MODEL, context.getString(R.string.model_reset_done)))
                         else if (!cancelled) onComplete(session?.store, failure)
                         else session?.store?.let {
-                            if (discardRequested) withContext(Dispatchers.IO) { it.dispose() }
+                            if (discardRequested || privateCommand) withContext(Dispatchers.IO) { it.dispose() }
                             else io.github.lrq3000.utterlane.service.TranscriptRecovery.show(context, it)
                         }
                     }

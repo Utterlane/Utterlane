@@ -9,6 +9,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.ImageView
 import io.github.lrq3000.utterlane.UtterlaneApp
@@ -36,6 +37,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSettings
 import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.TimeUnit
 
 /** Exercise the actual service's View and preference collector without native recognition. */
 @RunWith(RobolectricTestRunner::class)
@@ -95,6 +97,65 @@ class FloatingMicServiceTest {
         touch(MotionEvent.ACTION_DOWN, 20f, 20f)
         touch(MotionEvent.ACTION_UP, 20f, 20f)
         verify(exactly = 1) { session.stop() }
+    }
+
+    @Test fun stationaryHoldReleasedOnTheMicDoesNotStartCapture() {
+        ReflectionHelpers.setField(service, "microphoneSession", null)
+        ReflectionHelpers.getField<AtomicBoolean>(service, "isRecording").set(false)
+        var taps = 0
+        button.setOnClickListener { taps++ }
+
+        touch(MotionEvent.ACTION_DOWN, 20f, 20f)
+        shadowOf(Looper.getMainLooper()).idleFor(ViewConfiguration.getLongPressTimeout().toLong() + 50, TimeUnit.MILLISECONDS)
+        touch(MotionEvent.ACTION_UP, 20f, 20f)
+        assertEquals(0, taps)
+
+        touch(MotionEvent.ACTION_DOWN, 20f, 20f)
+        touch(MotionEvent.ACTION_UP, 20f, 20f)
+        assertEquals(1, taps)
+    }
+
+    @Test fun heldSlideSelectsOnlyOnReleaseAndTheNextTapIsStillSeparate() {
+        ReflectionHelpers.setField(service, "microphoneSession", null)
+        ReflectionHelpers.getField<AtomicBoolean>(service, "isRecording").set(false)
+        var taps = 0
+        button.setOnClickListener { taps++ }
+        val geometry = ReflectionHelpers.callInstanceMethod<FloatingControlGeometry>(service, "displayGeometry")
+        val params = ReflectionHelpers.getField<WindowManager.LayoutParams>(service, "layoutParams")
+        val x = params.x + params.width / 2
+        val y = params.y + params.height / 2
+        val targets = geometry.modeTargets(x, y, button.layoutParams.width / 2, service.resources.displayMetrics.density)
+        fun hold() {
+            touch(MotionEvent.ACTION_DOWN, x.toFloat(), y.toFloat())
+            shadowOf(Looper.getMainLooper()).idleFor(ViewConfiguration.getLongPressTimeout().toLong() + 50, TimeUnit.MILLISECONDS)
+        }
+        val (transcribe, assistant) = targets
+        assertEquals("Transcribe", button.contentDescription)
+
+        hold()
+        touch(MotionEvent.ACTION_MOVE, assistant.x.toFloat(), assistant.y.toFloat())
+        assertEquals("Transcribe", button.contentDescription)
+        touch(MotionEvent.ACTION_UP, assistant.x.toFloat(), assistant.y.toFloat())
+        assertEquals("Assistant", button.contentDescription)
+        assertEquals(0, taps)
+
+        hold()
+        touch(MotionEvent.ACTION_MOVE, transcribe.x.toFloat(), transcribe.y.toFloat())
+        touch(MotionEvent.ACTION_CANCEL, transcribe.x.toFloat(), transcribe.y.toFloat())
+        assertEquals("Assistant", button.contentDescription)
+        assertEquals(0, taps)
+
+        touch(MotionEvent.ACTION_DOWN, x.toFloat(), y.toFloat())
+        touch(MotionEvent.ACTION_UP, x.toFloat(), y.toFloat())
+        assertEquals(1, taps)
+
+        hold()
+        touch(MotionEvent.ACTION_MOVE, transcribe.x.toFloat(), transcribe.y.toFloat())
+        touch(MotionEvent.ACTION_UP, transcribe.x.toFloat(), transcribe.y.toFloat())
+        assertEquals("Transcribe", button.contentDescription)
+        assertEquals(1, taps)
+        assertEquals(x, params.x + params.width / 2)
+        assertEquals(y, params.y + params.height / 2)
     }
 
     @Test fun recordingRecolorsTheOvalWithoutReplacingTheMicGlyph() {

@@ -54,3 +54,11 @@ target_include_directories(utterlane_crisp PRIVATE
     "${CRISP_SOURCE}/src" "${CRISP_SOURCE}/include" "${CRISP_SOURCE}/ggml/src")
 target_compile_options(utterlane_crisp PRIVATE -O3 -fvisibility=hidden)
 target_link_libraries(utterlane_crisp PRIVATE crispasr-lib log)
+
+if(DEFINED UTTERLANE_ASSISTANT_RUNTIME_DIR AND ANDROID_ABI STREQUAL "arm64-v8a")
+    add_library(utterlane_assistant SHARED assistant_jni.cpp)
+    target_include_directories(utterlane_assistant PRIVATE "${UTTERLANE_ASSISTANT_RUNTIME_DIR}")
+    target_compile_options(utterlane_assistant PRIVATE -O2 -fvisibility=hidden)
+    target_link_options(utterlane_assistant PRIVATE "-Wl,--exclude-libs,ALL")
+    target_link_libraries(utterlane_assistant PRIVATE "${UTTERLANE_ASSISTANT_RUNTIME_DIR}/libcactus.a" log android dl m atomic)
+endif()

@@ -187,6 +187,8 @@ class UtterlaneApp : Application() {
 
     fun cleanupCacheArtifacts() {
         io.github.lrq3000.utterlane.asr.TranscriptStore.prune(File(cacheDir, "transcripts"), 7 * 86400000L)
+        // A prior process's private command scratch is never a recovery input; reclaim it with the other cache artifacts.
+        io.github.lrq3000.utterlane.asr.TranscriptStore.prune(File(cacheDir, "assistant-working-text"), 15 * 60_000L)
         // An ordinary keyboard take may have been interrupted before opting into the queue. Do not expire any registered result here.
         transcriptionQueue.pruneUnclaimedText(7 * 86400000L)
         CacheArtifacts.prune(File(cacheDir, "transcripts/exports"), 86400000L)

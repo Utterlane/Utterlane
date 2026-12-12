@@ -16,6 +16,7 @@ import io.github.lrq3000.utterlane.transcribe.QuitNeedsImportGrant
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.atomic.AtomicLong
 
 internal suspend fun quitUtterlaneWork(
     stopCapture: suspend () -> Unit,
@@ -37,9 +38,12 @@ internal suspend fun quitUtterlaneWork(
 internal class WorkQuit(private val app: UtterlaneApp) {
     private val mutable = MutableStateFlow(false)
     val inProgress = mutable.asStateFlow()
+    private val requestGeneration = AtomicLong()
+    val generation get() = requestGeneration.get()
 
     fun request() {
         if (!mutable.compareAndSet(false, true)) return
+        requestGeneration.incrementAndGet()
         app.applicationScope.launch {
             val queue = app.transcriptionQueue
             val capture = MicrophoneSession.beginQuit()
