@@ -6,6 +6,7 @@ This is a local debug prototype. It starts at the explicitly designated default-
 
 - Use `qa-artifacts/assistant-poc/b9bd9cc98c51dd11da4e21d27e213ea299718d92a9ea28742881e87980308599/Utterlane-assistant-poc.apk` within the prototype worktree. APK Signature Scheme v2 verified; 116,600,906 bytes, SHA-256 `b9bd9cc98c51dd11da4e21d27e213ea299718d92a9ea28742881e87980308599`. The package is `io.github.lrq3000.utterlane.assistantpoc` version `2.7.0` (`242`), `arm64-v8a`.
 - The package contains the pinned Needle 3 weights and Cactus JNI bridge. The app starts the model in a non-exported isolated process. The package has no direct-call permission. The offline test receipt `qa-artifacts/assistant-poc/model-enabled-receipt.md` records package and Android runtime evidence separately.
+- The exact APK installed and cold-launched on the disconnected API 34 Google APIs AVD, with Android reporting `arm64-v8a` as the app ABI. This establishes package launch on that ARM64-translating guest. An intermittent host ADB connection interrupted the model and UI instrumentation, so isolated service inference, on-device command privacy, and the populated system dialer have no observed result.
 
 ## Prior model-free build
 
@@ -58,7 +59,7 @@ The second command stores the weights uncompressed inside the APK and links the 
 On the exclusively claimed synthetic guest, disconnect networking (airplane mode with Wi-Fi off), verify the APK identity, and run:
 
 ```powershell
-adb -s VERIFIED_EMULATOR_SERIAL shell am instrument -w -e offlineAssistant true -e class io.github.lrq3000.utterlane.AssistantModelAndroidTest io.github.lrq3000.utterlane.assistantpoc.test/androidx.test.runner.AndroidJUnitRunner
+adb -s VERIFIED_EMULATOR_SERIAL shell am instrument -w -e offlineAssistant true -e class 'io.github.lrq3000.utterlane.AssistantModelAndroidTest#offlineRuntimeCanGroundOneDialProposalAndRefuseAnUnrelatedUtterance' io.github.lrq3000.utterlane.assistantpoc.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-That instrumentation exercises the real isolated model service with affirmative, negated, and unrelated text, then checks the exact dial intent without opening a dialer. It cannot prove the overlay, speech recognition, or activity launch. Also run the floating mic sequence above with an approved synthetic voice fixture, an empty focused test editor, and a clipboard sentinel. Observe the actual rotary menu and dialer, cancellation and off-target release, no text/clipboard changes in Assistant, and normal insertion after switching back. Stop at the populated dialer.
+That instrumentation exercises the real isolated model service with affirmative, negated, and unrelated text, then checks the exact dial intent without opening a dialer. It cannot prove the overlay, speech recognition, or activity launch. `AssistantSpeechAndroidTest` is an opt-in witness for the floating mic sequence with a pinned local speech model, synthetic PCM, a focused test editor and a clipboard sentinel. If speech input is unavailable, the separate `finalizedTextCanPopulateTheSystemDialer` test uses the real production command handler and isolated model with synthetic finalized text. Both are compile-checked, with runtime completion still outstanding. Stop at the populated dialer.
