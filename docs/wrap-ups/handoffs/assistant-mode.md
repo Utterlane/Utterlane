@@ -28,6 +28,16 @@ This is a local debug prototype. It starts at the explicitly designated default-
 - Mode selection follows the visible circles during the fan-out. Releasing on the mic itself does not select a mode.
 - The `.assistantpoc` debug variant is named **Utterlane Assistant POC** in the launcher and app permissions, and **Utterlane Assistant POC Text Input** for its accessibility service. Other build identities continue to use their existing labels.
 
+## Runtime attempt 2026-12-13 (offline API 34 guest)
+
+- Transport worked: the guest registered with a private ADB server on 5038; shared 5037 was never contacted and its listener PID stayed 16016.
+- Both retained APKs installed after guest-local `verifier_verify_adb_installs=0` and `package_verifier_enable=0`; the installed `base.apk` SHA-256 values matched `b9bd9cc9…` and `f5f8c386…`.
+- **Blocked by the guest's ARM64 translation.** The isolated `:assistant` process started, then thread `AssistantModel` died with `SIGILL` in `libndk_translation.so` (`ndk_translation::intrinsics::ConvertF16F32`) while executing the ARM64 Cactus bridge. The app failed closed: no tool call, no dialer, no text delivery, no call.
+- Journey 2 (model → populated dialer) failed at the first evaluation. Journeys 1 and 3 (selector, cancellation, ordinary dictation) were not run because the run stopped at the model blocker.
+- Do not use an x86_64 guest with NDK translation as evidence for this runtime. Real inference and the populated dialer require ARM64 hardware or a native ARM64 host.
+- Evidence: `qa-artifacts/assistant-poc/runtime-evidence/check-20261213-retry/` holds the logcat with the SIGILL and tombstone header, installed paths and hashes, verifier readback and emulator log. The AVD was deleted, no matching processes remain, 5038 is closed and 5037 is unchanged.
+- The earlier `assistantRuntimeDir` packaging and JVM checks still stand; they do not establish on-device inference.
+
 ## Try it
 
 1. Install the signed `.assistantpoc` APK on compatible ARM64 Android. Open **Utterlane Assistant POC**; it has separate settings and models from the normal app. Needle 3 is included for command interpretation. Install a speech model separately in onboarding or in **Settings → Speech Model → Recognition model**. For an offline setup with an existing catalog model, select its exact variant and tap **Import from folder**, then choose the folder containing its original model filename. For example, **Moondream Parakeet Ultra · Q8_0** expects `parakeet-ultra-q8_0.gguf`. Wait for the import to finish; use **Load** if shown. The app's **Download model** button is an alternative during ordinary user setup with connectivity.
