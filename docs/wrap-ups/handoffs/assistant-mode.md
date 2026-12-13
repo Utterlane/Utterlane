@@ -38,6 +38,13 @@ This is a local debug prototype. It starts at the explicitly designated default-
 - Evidence: `qa-artifacts/assistant-poc/runtime-evidence/check-20261213-retry/` holds the logcat with the SIGILL and tombstone header, installed paths and hashes, verifier readback and emulator log. The AVD was deleted, no matching processes remain, 5038 is closed and 5037 is unchanged.
 - The earlier `assistantRuntimeDir` packaging and JVM checks still stand; they do not establish on-device inference.
 
+## ARM64 guest attempt 2026-12-13
+
+- The installed emulator (34.1.12.0) refuses ARM64 AVDs on this x86_64 host before boot: `PANIC: Avd's CPU Architecture 'arm64' is not supported by the QEMU2 emulator on x86_64 host.`
+- The refusal is host-architecture based, so the installed ARM64 images (API 26, 27 and 29, all `google_apis/arm64-v8a`) cannot boot here. The AVD was deleted and no app was installed.
+- A valid ARM64 witness requires ARM64 hardware or an ARM64 host; neither is available to this worktree. The x86_64 NDK-translation path is already ruled out by the SIGILL above.
+- Evidence: `qa-artifacts/assistant-poc/runtime-evidence/check-20261213-arm64/emulator.log`.
+
 ## Try it
 
 1. Install the signed `.assistantpoc` APK on compatible ARM64 Android. Open **Utterlane Assistant POC**; it has separate settings and models from the normal app. Needle 3 is included for command interpretation. Install a speech model separately in onboarding or in **Settings → Speech Model → Recognition model**. For an offline setup with an existing catalog model, select its exact variant and tap **Import from folder**, then choose the folder containing its original model filename. For example, **Moondream Parakeet Ultra · Q8_0** expects `parakeet-ultra-q8_0.gguf`. Wait for the import to finish; use **Load** if shown. The app's **Download model** button is an alternative during ordinary user setup with connectivity.
