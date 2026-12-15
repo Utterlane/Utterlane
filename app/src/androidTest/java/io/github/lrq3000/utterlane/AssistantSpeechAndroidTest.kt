@@ -1,24 +1,30 @@
 package io.github.lrq3000.utterlane
 
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.Instrumentation
 import android.app.UiAutomation
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.inspector.WindowInspector
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.ImageView
+import androidx.core.widget.doAfterTextChanged
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.platform.view.inspector.WindowInspectorCompat
 import io.github.lrq3000.utterlane.asr.MicrophoneSession
 import io.github.lrq3000.utterlane.asr.MicrophoneSessionFactory
 import io.github.lrq3000.utterlane.asr.ModelCatalog
@@ -28,13 +34,17 @@ import io.github.lrq3000.utterlane.service.assistant.AssistantContactStore
 import io.github.lrq3000.utterlane.service.assistant.AssistantDial
 import io.github.lrq3000.utterlane.settings.SettingsActivity
 import io.github.lrq3000.utterlane.transcribe.AudioDecoder
+import io.github.lrq3000.utterlane.ui.RecordingPanel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Runs only on the prepared offline .assistantpoc guest. The fixture replaces PCM capture, not recognition or inference. */
 @RunWith(AndroidJUnit4::class)
@@ -44,17 +54,49 @@ class AssistantSpeechAndroidTest {
     private val automation get() = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
     private val digits = "12025550101"
     private val clipboardMarker = "utterlane-qa-clipboard-unchanged"
+    private val assistant get() = app.getString(R.string.floating_mode_assistant)
+    private val transcribe get() = app.getString(R.string.floating_mode_transcribe)
+    private val captures = AtomicInteger()
+    private val launches = ConcurrentLinkedQueue<Intent>()
+    private val allowDial = AtomicBoolean()
+    private val changes = ConcurrentLinkedQueue<String>()
+    private val monitor = object : Instrumentation.ActivityMonitor() {
+        override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+            launches.add(Intent(intent))
+            // Observe the actual service dispatch. Only the single expected dial intent can proceed to Android.
+            if (allowDial.compareAndSet(true, false) && exactDial(intent)) return null
+            return Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null)
+        }
+    }
 
-    @Test fun syntheticSpeechOpensDialerWithoutLeakingAndTranscribeStillTypes() = runBlocking {
+    private fun exactDial(intent: Intent) = intent.action == Intent.ACTION_DIAL &&
+        intent.data?.scheme == "tel" && intent.data?.schemeSpecificPart == "+$digits" && intent.data?.fragment == null &&
+        intent.component == null && intent.`package` == null && intent.selector == null && intent.clipData == null &&
+        intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0
+
+    private fun receipt(message: String) { Log.i("AssistantSpeechQA", message) }
+
+    private suspend fun requireOfflineGuest() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("offlineAssistantSpeech") == "true")
         check(app.packageName.endsWith(".assistantpoc"))
         for ((key, expected) in mapOf("airplane_mode_on" to 1, "wifi_on" to 0, "mobile_data" to 0))
             assertEquals(key, expected, Settings.Global.getInt(app.contentResolver, key))
+        automation.serviceInfo = automation.serviceInfo.apply {
+            flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+        }
+        app.transcriptionQueue.initialized()
+    }
+
+    @Test fun syntheticSpeechOpensDialerWithoutLeakingAndTranscribeStillTypes() = runBlocking {
+        requireOfflineGuest()
         val settings = app.settingsRepository
         val originalFactory = app.microphoneSessions
         val store = AssistantContactStore(app)
-        val before = app.transcriptHistory.list().map { it.id }.toSet()
-        val queueBefore = app.transcriptionQueue.rows.value.map { it.id }.toSet()
+        val previous = store.read()
+        val clipboard = app.getSystemService(ClipboardManager::class.java)
+        val changed = ClipboardManager.OnPrimaryClipChangedListener { changes.add("clipboard") }
+        val handler = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", "+$digits", null)).resolveActivity(app.packageManager)
+        val baseline = textDestinations()
         val call = audio("call")
         val dictation = audio("transcribe")
         var source = OnboardingRecognitionAndroidTest.FixtureCapture(call)
@@ -62,63 +104,157 @@ class AssistantSpeechAndroidTest {
         try {
             app.recognizerManager.selectModel(ModelCatalog.ULTRA_Q8)
             assertTrue("The staged, pinned offline speech model failed validation", app.modelManager.ensureVerified())
+            receipt("Verified speech model; PCM samples=${call.size},${dictation.size}; handler=$handler")
             settings.setDiarizationEnabled(false)
+            settings.setTranscriptHistoryEnabled(true)
             settings.setButtonPosition(80, 320)
             settings.setServiceEnabled(true)
             store.save(checkNotNull(AssistantDial.contact("my wife", "+$digits")))
-            app.microphoneSessions = MicrophoneSessionFactory { source }
+            app.microphoneSessions = MicrophoneSessionFactory { captures.incrementAndGet(); source }
             instrumentation.runOnMainSync {
-                app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("QA", clipboardMarker))
+                clipboard.setPrimaryClip(ClipData.newPlainText("QA", clipboardMarker))
                 screen.startForegroundService(Intent(app, FloatingMicService::class.java))
             }
             await("normal accessibility service") { TextInjectionService.instance != null }
             screen.startActivity(Intent().setComponent(ComponentName(instrumentation.context.packageName, QAEditorActivity::class.java.name))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
-            await("empty focused synthetic editor") { node { it.contentDescription == "QA first editor" && it.isFocused } != null }
-            select("Assistant", "assistant-fan")
-            assertNull("Mode selection must not start recording", center { it.id == R.id.recording_done })
-            assertFalse(MicrophoneSession.isBusy())
+            await("empty focused synthetic editor") { node { it.contentDescription == "QA first editor" && it.isFocused && it.isShowingHintText } }
+            instrumentation.addMonitor(monitor)
+            instrumentation.runOnMainSync { clipboard.addPrimaryClipChangedListener(changed) }
+            mic(transcribe)
+            drag(dismiss = false)
+            select(assistant, Release.OFF_TARGET)
+            select(assistant, Release.CANCEL)
+            select(assistant, Release.SELECT)
+            assertEquals(0, captures.get())
+            screenshot("assistant-selected")
+            receipt("Default, drag, two circles, highlight, off-target, cancellation and Assistant release verified without capture")
 
-            tap(mic())
-            assertTrue("No synthetic PCM reached Assistant capture", source.sent.await(20, TimeUnit.SECONDS))
-            tap(await("Assistant Done button") { center { it.id == R.id.recording_done } })
-            await("populated dialer", 140_000) {
-                node {
-                    it.packageName?.toString()?.contains("dialer") == true && it.isVisibleToUser &&
-                        it.text?.filter(Char::isDigit)?.toString() == digits
+            begin(assistant, source)
+            assertTrue(launches.isEmpty())
+            screenshot("assistant-recording")
+            allowDial.set(true)
+            tap(done())
+            await("finished Assistant command", 140_000) { idle() }
+            allowDial.set(false)
+            val sent = launches.single()
+            assertTrue("Unexpected Assistant activity: $sent", exactDial(sent))
+            receipt("Production dispatch action=${sent.action} uri=${sent.data} handler=$handler")
+            if (handler != null) {
+                await("populated dialer") {
+                    node {
+                        it.packageName?.toString() == handler.packageName && it.isVisibleToUser &&
+                            it.text?.filter(Char::isDigit)?.toString() == digits
+                    }
                 }
+                screenshot("assistant-populated-dialer")
+                receipt("Populated dialer visible")
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                await("editor after returning from dialer") { node { it.contentDescription == "QA first editor" && it.isFocused } }
+            } else {
+                val audio = app.recordingHistory.list().single { it.failureKind == "ASSISTANT" }
+                assertTrue(audio.needsRecovery && audio.samples > 0 && audio.part(0).isFile)
+                assertEquals(app.getString(R.string.assistant_dialer_missing), audio.failureMessage)
+                receipt("TARGET_BLOCKED: no dialer; recoverable audio only, samples=${audio.samples}")
             }
-            screenshot("assistant-populated-dialer")
-            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-            await("editor after returning from dialer") { node { it.contentDescription == "QA first editor" && it.isFocused } }
-            assertEditorAndClipboardUntouched()
+            assertPrivate(baseline)
+            val retained = app.recordingHistory.list().filter { it.needsRecovery }.map { it.id }
 
             source = OnboardingRecognitionAndroidTest.FixtureCapture(call)
-            tap(mic())
-            assertTrue(source.sent.await(20, TimeUnit.SECONDS))
+            begin(assistant, source)
             tap(await("Cancel in recording panel") { center { it is android.widget.Button && it.text == app.getString(R.string.overlay_cancel) } })
-            await("cancelled capture released") { true.takeIf { !MicrophoneSession.isBusy() && center { it.id == R.id.recording_done } == null } }
+            await("cancelled capture released", 60_000) { idle() }
             assertNull(node { it.packageName?.toString()?.contains("dialer") == true && it.isVisibleToUser })
-            assertEditorAndClipboardUntouched()
-            assertEquals(before, app.transcriptHistory.list().map { it.id }.toSet())
-            assertEquals(queueBefore, app.transcriptionQueue.rows.value.map { it.id }.toSet())
+            assertPrivate(baseline)
+            assertEquals(retained, app.recordingHistory.list().filter { it.needsRecovery }.map { it.id })
+            receipt("Cancellation verified; no further dispatch or new recovery")
+            instrumentation.runOnMainSync { clipboard.removePrimaryClipChangedListener(changed) }
 
             source = OnboardingRecognitionAndroidTest.FixtureCapture(dictation)
-            select("Transcribe", null)
-            assertFalse(MicrophoneSession.isBusy())
-            tap(mic())
-            assertTrue(source.sent.await(20, TimeUnit.SECONDS))
-            tap(await("Transcribe Done button") { center { it.id == R.id.recording_done } })
-            await("real ASR text inserted into synthetic editor", 140_000) {
+            select(transcribe, Release.SELECT)
+            assertEquals(2, captures.get())
+            begin(transcribe, source)
+            tap(done())
+            val typed = await("real ASR text inserted into synthetic editor", 140_000) {
                 node { it.contentDescription == "QA first editor" && it.text?.contains("bicycle", ignoreCase = true) == true }
             }
+            await("ordinary dictation closed") { idle() }
+            assertFalse(typed.text.toString().contains("wife", ignoreCase = true))
             screenshot("assistant-switch-back-transcribed")
+            receipt("Transcribe delivered: ${typed.text}")
+            drag(dismiss = true)
+            assertEquals(3, captures.get())
+            assertEquals(1, launches.size)
+            receipt("Drop dismissed the microphone; no replay through switch-back and dismissal")
+            settings.setServiceEnabled(false)
+            assertNotNull("TARGET_BLOCKED: populated dialer cannot be witnessed without an installed handler", handler)
         } finally {
+            instrumentation.removeMonitor(monitor)
+            instrumentation.runOnMainSync { clipboard.removePrimaryClipChangedListener(changed) }
             source.stop()
             app.stopService(Intent(app, FloatingMicService::class.java))
             instrumentation.runOnMainSync { screen.finish() }
             app.microphoneSessions = originalFactory
+            store.save(previous)
         }
+    }
+
+    /** Run as a second instrumentation invocation, after the speech witness, with the original app data intact. */
+    @Test fun coldReopenDoesNotReplayAssistant() = runBlocking {
+        requireOfflineGuest()
+        val screen = instrumentation.startActivitySync(Intent(app, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        instrumentation.addMonitor(monitor)
+        try {
+            instrumentation.waitForIdleSync()
+            val saved = app.transcriptHistory.list()
+            assertTrue("Ordinary dictation history did not survive", saved.any { it.file.readText().contains("bicycle", true) })
+            assertFalse(saved.any { it.file.readText().contains("wife", true) })
+            assertTrue(File(app.cacheDir, "assistant-working-text").listFiles().isNullOrEmpty())
+            assertTrue(app.getSharedPreferences("transcript_recovery", 0).all.isEmpty())
+            assertTrue(app.transcriptionQueue.recoverableUnclaimedText().isEmpty())
+            assertTrue(app.transcriptionQueue.rows.value.isEmpty())
+            assertTrue(idle())
+            assertTrue(launches.isEmpty())
+            receipt("Cold reopen: ordinary history present, no command text, queue work or activity replay")
+        } finally {
+            instrumentation.removeMonitor(monitor)
+            instrumentation.runOnMainSync { screen.finish() }
+        }
+    }
+
+    private fun idle() = !MicrophoneSession.hasSessions() && center { it is RecordingPanel } == null
+
+    private fun begin(mode: String, source: OnboardingRecognitionAndroidTest.FixtureCapture) {
+        tap(mic(mode))
+        await("shared recording panel") { center { it is RecordingPanel } }
+        if (mode == assistant) instrumentation.runOnMainSync {
+            val status = WindowInspectorCompat.getGlobalWindowViews().filterIsInstance<RecordingPanel>().single().statusText
+            fun checkPreview(value: CharSequence?) {
+                if (value?.contains("wife", ignoreCase = true) == true) changes.add("preview")
+            }
+            checkPreview(status.text)
+            status.doAfterTextChanged { checkPreview(it) }
+        }
+        assertTrue("No synthetic PCM reached $mode capture", source.sent.await(30, TimeUnit.SECONDS))
+        receipt("Next tap opened shared panel: $mode, capture=${captures.get()}")
+    }
+
+    private fun done() = await("enabled Done button") { center { it.id == R.id.recording_done && it.isEnabled } }
+
+    private fun textDestinations(): List<Any> {
+        fun files(directory: File) = directory.walkTopDown().filter { it.isFile }.map { it.relativeTo(directory).path to it.length() }.toSet()
+        return listOf(app.transcriptHistory.list().map { it.id }.toSet(), app.transcriptionQueue.rows.value.map { it.id }.toSet(),
+            app.getSharedPreferences("transcript_recovery", 0).all, files(File(app.cacheDir, "transcripts")),
+            files(app.transcriptionQueue.resultsDirectory), files(File(app.noBackupFilesDir, "managed-artifacts/work")))
+    }
+
+    private fun assertPrivate(baseline: List<Any>) {
+        assertEquals(1, launches.size)
+        assertEquals(baseline, textDestinations())
+        assertTrue("Command scratch remains", File(app.cacheDir, "assistant-working-text").listFiles().isNullOrEmpty())
+        assertEditorAndClipboardUntouched()
+        assertTrue("Unexpected changes: $changes", changes.isEmpty())
+        receipt("Editor, clipboard, preview, history, archive, queue and transcript recovery unchanged; command scratch empty")
     }
 
     private suspend fun audio(name: String): ShortArray {
@@ -150,25 +286,58 @@ class AssistantSpeechAndroidTest {
         assertTrue(first.performAction(AccessibilityNodeInfo.ACTION_FOCUS))
     }
 
-    private fun select(mode: String, evidence: String?) {
-        val origin = mic()
+    private fun drag(dismiss: Boolean) {
+        val origin = mic(transcribe)
         val time = SystemClock.uptimeMillis()
+        val move = origin.first + 48 * app.resources.displayMetrics.density to origin.second
         touch(time, MotionEvent.ACTION_DOWN, origin)
-        try {
-            val option = await("$mode circle") { center { it.contentDescription == mode } }
-            // Let the already observed fan finish its 150 ms translation before the deliberate selection.
-            SystemClock.sleep(175)
-            val target = center { it.contentDescription == mode } ?: option
-            touch(time, MotionEvent.ACTION_MOVE, target)
-            evidence?.let(::screenshot)
-            touch(time, MotionEvent.ACTION_UP, target)
-        } finally {
-            if (center { it.contentDescription == mode } != null) touch(time, MotionEvent.ACTION_CANCEL, origin)
-        }
-        await("fan closed after releasing") { true.takeIf { center { it.contentDescription == mode } == null } }
+        touch(time, MotionEvent.ACTION_MOVE, move)
+        val drop = await("drag dismissal target") { center { it.contentDescription == app.getString(R.string.floating_hide) } }
+        if (dismiss) touch(time, MotionEvent.ACTION_MOVE, drop)
+        touch(time, MotionEvent.ACTION_UP, if (dismiss) drop else move)
+        if (dismiss) await("dismissed microphone") { center { it.id == R.id.floating_mic_button } == null }
+        else await("repositioned microphone") { mic(transcribe) != origin }
+        assertTrue(idle())
     }
 
-    private fun mic() = await("floating microphone") { center { it.id == R.id.floating_mic_button } }
+    private enum class Release { SELECT, OFF_TARGET, CANCEL }
+
+    private fun circle(mode: String, selected: Boolean? = null) = center {
+        it is ImageView && it.id != R.id.floating_mic_button && it.contentDescription == mode &&
+            it.drawable != null && it.width == it.height && (it.background as? GradientDrawable)?.shape == GradientDrawable.OVAL &&
+            it.alpha == 1f && it.translationX == 0f && it.translationY == 0f && (selected == null || it.isSelected == selected)
+    }
+
+    private fun select(mode: String, release: Release) {
+        val other = if (mode == assistant) transcribe else assistant
+        val origin = mic(other)
+        val time = SystemClock.uptimeMillis()
+        touch(time, MotionEvent.ACTION_DOWN, origin)
+        var ended = false
+        try {
+            val target = await("$mode circle") { circle(mode, false) }
+            assertNotEquals(target, await("$other circle") { circle(other, false) })
+            touch(time, MotionEvent.ACTION_MOVE, target)
+            await("only $mode highlighted") { circle(mode, true) != null && circle(other, false) != null }
+            if (release == Release.SELECT) screenshot("assistant-fan-${captures.get()}")
+            if (release == Release.OFF_TARGET) {
+                touch(time, MotionEvent.ACTION_MOVE, origin)
+                await("highlight cleared") { circle(mode, false) != null }
+            }
+            touch(time, if (release == Release.CANCEL) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP,
+                if (release == Release.OFF_TARGET) origin else target)
+            ended = true
+        } finally {
+            if (!ended) touch(time, MotionEvent.ACTION_CANCEL, origin)
+        }
+        await("fan closed after releasing") { circle(mode) == null && circle(other) == null }
+        assertEquals(origin, mic(if (release == Release.SELECT) mode else other))
+        assertTrue(idle())
+    }
+
+    private fun mic(mode: String) = await("floating microphone: $mode") {
+        center { it is ImageView && it.id == R.id.floating_mic_button && it.isEnabled && it.contentDescription == mode && it.drawable != null }
+    }
 
     private fun center(predicate: (View) -> Boolean): Pair<Float, Float>? {
         var point: Pair<Float, Float>? = null
@@ -179,7 +348,7 @@ class AssistantSpeechAndroidTest {
                 if (view is ViewGroup) for (index in 0 until view.childCount) locate(view.getChildAt(index))?.let { return it }
                 return null
             }
-            val view = WindowInspector.getGlobalWindowViews().firstNotNullOfOrNull(::locate)
+            val view = WindowInspectorCompat.getGlobalWindowViews().firstNotNullOfOrNull(::locate)
             if (view != null) {
                 val location = IntArray(2)
                 view.getLocationOnScreen(location)
