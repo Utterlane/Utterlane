@@ -122,6 +122,12 @@ class AssistantSpeechAndroidTest {
             receipt("Ready for accessibility binding: ${component.flattenToString()} pid=${android.os.Process.myPid()}")
             val bound = findWithin(10_000) { TextInjectionService.instance }
             receipt("Accessibility connected=${bound != null}, enabled=${accessibility.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).map { it.id }}")
+            if (dispatchOnly) {
+                assertNotNull(bound)
+                val expected = checkNotNull(InstrumentationRegistry.getArguments().getString("preparedDialer"))
+                assertEquals(expected, checkNotNull(handler).flattenToString())
+                assertEquals(handler.packageName, app.getSystemService(android.telecom.TelecomManager::class.java).defaultDialerPackage)
+            }
             app.recognizerManager.selectModel(ModelCatalog.ULTRA_Q8)
             assertTrue("The staged, pinned offline speech model failed validation", app.modelManager.ensureVerified())
             receipt("Verified speech model; PCM samples=${call.size},${dictation.size}; handler=$handler")
@@ -139,7 +145,10 @@ class AssistantSpeechAndroidTest {
             screen.startActivity(Intent().setComponent(ComponentName(instrumentation.context.packageName, QAEditorActivity::class.java.name))
                 .putExtra("qa_run_id", marker)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
-            await("new editor activity") { node { it.contentDescription == "QA launch $marker" && it.isVisibleToUser } }
+            fun originalEditor() = node {
+                it.packageName == instrumentation.context.packageName && it.contentDescription == "QA launch $marker" && it.isVisibleToUser
+            }
+            await("new editor activity") { originalEditor() }
             focusedEditor("QA first editor")
             automation.waitForIdle(500, 5_000)
             instrumentation.addMonitor(monitor)
@@ -172,24 +181,34 @@ class AssistantSpeechAndroidTest {
                 assertTrue("Unexpected Assistant activity: $sent", exactDial(sent))
                 receipt("Production dispatch action=${sent.action} uri=${sent.data} handler=$handler")
                 if (handler != null) {
-                    val visible = findWithin(15_000) {
-                        node {
-                            it.packageName?.toString() == handler.packageName && it.isVisibleToUser &&
-                                it.text?.filter(Char::isDigit)?.toString() == digits
+                    // A matching suggestion or a national number without its international prefix is insufficient.
+                    fun numberField() = automation.rootInActiveWindow?.takeIf { it.packageName == handler.packageName }
+                        ?.findAccessibilityNodeInfosByViewId("${handler.packageName}:id/digits")?.singleOrNull {
+                            it.isVisibleToUser && it.text?.toString()?.filterNot { c -> c.isWhitespace() || c in "().-" } == "+$digits"
+                        }
+                    val visible = findWithin(15_000) { numberField() }
+                    if (visible != null) {
+                        automation.waitForIdle(500, 4_000)
+                        val field = numberField()
+                        if (field != null) {
+                            val bounds = android.graphics.Rect().also { field.getBoundsInScreen(it) }
+                            receipt("Dialpad field=${field.viewIdResourceName} text=${field.text} visible=${field.isVisibleToUser} bounds=$bounds")
+                            populated = !bounds.isEmpty
                         }
                     }
-                    populated = visible != null
                     screenshot(if (populated) "assistant-populated-dialer" else "assistant-dialer-blocked")
                     receipt(if (populated) "Populated dialer visible" else "TARGET_BLOCKED: populated dialer not observed")
                     // Back may close the dial pad first. Never send input to an unidentified activity or press a call control.
                     for (attempt in 1..3) {
-                        if (node { it.contentDescription == "QA first editor" && it.isFocused } != null) break
+                        if (originalEditor() != null) break
                         if (automation.rootInActiveWindow?.packageName?.toString() != handler.packageName) break
                         assertTrue(automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
                         receipt("Global Back from verified dialer, step=$attempt")
-                        automation.waitForIdle(300, 3_000)
+                        automation.waitForIdle(500, 4_000)
                     }
-                    await("editor after returning from dialer") { node { it.contentDescription == "QA first editor" && it.isFocused } }
+                    await("original editor after returning from dialer") { originalEditor() }
+                    focusedEditor("QA first editor")
+                    receipt("Returned to original focused editor; launch=$marker")
                 } else {
                     val audio = app.recordingHistory.list().single { it.failureKind == "ASSISTANT" }
                     assertTrue(audio.needsRecovery && audio.samples > 0 && audio.part(0).isFile)
@@ -199,6 +218,7 @@ class AssistantSpeechAndroidTest {
                 assertPrivate(baseline, 1)
                 if (dispatchOnly) {
                     assertEquals(1, captures.get())
+                    assertTrue(app.recordingHistory.list().none { it.needsRecovery })
                     settings.setServiceEnabled(false)
                     assertTrue("TARGET_BLOCKED: populated dialer cannot be witnessed on this target", populated)
                     return@runBlocking
@@ -284,6 +304,28 @@ class AssistantSpeechAndroidTest {
             instrumentation.runOnMainSync { screen.finish() }
             app.microphoneSessions = originalFactory
             store.save(previous)
+        }
+    }
+
+    /** Run only on the fresh dispatch-only guest, in a new process with the same application data. */
+    @Test fun coldReopenAfterSingleDispatch() = runBlocking {
+        requireOfflineGuest()
+        val screen = instrumentation.startActivitySync(Intent(app, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        instrumentation.addMonitor(monitor)
+        try {
+            automation.waitForIdle(500, 5_000)
+            assertTrue(app.transcriptHistory.list().isEmpty())
+            assertTrue(app.recordingHistory.list().none { it.needsRecovery })
+            assertTrue(app.transcriptionQueue.rows.value.isEmpty())
+            assertTrue(app.transcriptionQueue.recoverableUnclaimedText().isEmpty())
+            assertTrue(app.getSharedPreferences("transcript_recovery", 0).all.isEmpty())
+            assertTrue(File(app.cacheDir, "assistant-working-text").listFiles().isNullOrEmpty())
+            assertTrue(idle())
+            assertTrue(launches.isEmpty())
+            receipt("Cold reopen after dispatch: no command history, recovery, work or activity replay")
+        } finally {
+            instrumentation.removeMonitor(monitor)
+            instrumentation.runOnMainSync { screen.finish() }
         }
     }
 
