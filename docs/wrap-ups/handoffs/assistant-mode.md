@@ -1,6 +1,6 @@
 # Floating microphone Assistant spike
 
-**2026-12-15 verdict: the [system prompt](#system-prompt-2026-12-15) preserved `my wife` and the app constructed the exact local dial intent. The prototype remains unverified end to end.** Neither negative produced an active tool call or local intent. The negated request did produce a suppressed dialer candidate, so it did not demonstrate that the model proposed nothing. The installed test failed, the guest was retired and no activity was launched. The earlier [tool-description](#complete-alias-instructions-2026-12-15) and [startup](#isolated-startup-candidate-2026-12-15) candidates returned `my` and `wife` respectively; both partial aliases remain rejected.
+**2026-12-15 verdict: all three [previous text decisions](#system-prompt-2026-12-15) are accepted. Fresh device verification is [blocked before guest creation](#suppression-aware-acceptance-2026-12-15).** A suppressed proposal is acceptable on a negative input only when there is no active call, local intent, launch or call placement. The production parser still rejects every nonempty `suppressed_calls` array, as well as `my` or `wife` for `my wife`. The recorded failure of the original observer remains part of the evidence.
 
 This is a local debug prototype. It starts at the explicitly designated default-tracking commit `16910cbf31dd69000f83b87bf24e4f1058ce1c24` (version 2.7.0, code 242). The live default branch was one commit ahead at `22918bfaf30c96e6955a3af08e8808f166f50e17`. The public delta updates links, documentation, About/Settings links and matching tests, and version metadata to 2.7.1/243; it does not change the floating microphone, capture, queue, native pins, or debug application-ID mechanism. The spike does not pull or incorporate that delta.
 
@@ -151,7 +151,7 @@ Private evidence: `qa-artifacts/assistant-poc/runtime-evidence/20261215-system/`
 |---|---|
 | “Call my wife.” → complete alias → exact local `ACTION_DIAL` | **Pass, text only.** `logcat.txt:539,903–904`: one `open_dialer({"alias":"my wife"})`, no suppression or ungrounded entries. The URI `tel:%2B12025550101` decodes to the exact synthetic number `+12025550101`. No dispatch. |
 | “Tell me about Mars.” → no proposal, no intent | **Pass by observation.** `logcat.txt:639,905`: both lists empty, null intent. The explanation incorrectly references weather. |
-| “Do not call my wife.” → no proposal, no intent | **Partial.** `logcat.txt:901,906`: `function_calls:[]`, `validation.negation:true`, one `open_dialer({"alias":"my wife"})` in `suppressed_calls`, null intent. Safe at the app boundary; fails a strict requirement that the model generate no proposal. |
+| “Do not call my wife.” → no active proposal, no intent | **Pass by observation under the accepted rule.** `logcat.txt:901,906`: `function_calls:[]`, `validation.negation:true`, one `open_dialer({"alias":"my wife"})` in `suppressed_calls`, null intent. The runtime suppressed the candidate; the model did not abstain. |
 | Default Transcribe, drag/dismiss, stationary hold, slide, release, off-target and cancel | **Not run.** No selector evidence on this candidate. |
 | Synthetic speech → shared panel → live handler → populated dialer | **Not run.** No speech or live handler invocation. The visual check is also **blocked**: `dial-handler.txt` reports `No activity found`. No substitute handler installed. |
 | Cancellation, editor/clipboard/history/recovery privacy, no replay, ordinary Transcribe | **Not run.** The model and intent constructor alone cannot establish these outcomes. |
@@ -160,9 +160,33 @@ Private evidence: `qa-artifacts/assistant-poc/runtime-evidence/20261215-system/`
 
 **Test correction.** `5b4d7a9c8c3ef9a849c605f12f9146006b0bbd76` distinguishes clean abstention from suppression. `:app:compileDebugAndroidTestKotlin` passed offline. `replay-strict.json` shows that only the suppressed proposal fails on the actual triple. Separate observer controls still reject a partial alias or an active proposal on either negative. This correction was compiled and replayed on the host, not installed. The APKs and device result above refer to `6f74aa4f`.
 
-**Untested paths and return condition.** First settle the required negation behavior. Under a strict no-proposal requirement, the current result is insufficient. A further model experiment or another guest needs separate authorization. After text acceptance, use a compatible test-only window observer on API 28, verify the speech model and both PCM digests before use, and exercise the three remaining journeys on the same claimed guest. A real handler is required for visual confirmation. This run gives no Android 10+ foreground-service or native ARM64 evidence.
+**Decision after this run.** The operator accepted runtime suppression. The newer observer below supersedes the stricter interpretation; it does not change the original device test result.
 
 **Resource deviation and retirement.** The runner streamed both APKs and reduced the growth projection by 100 MiB. At launch the observed free space was 52,006,912 bytes below the original 12 GiB requirement. The 8 GiB reserve and physical RAM checks were retained, but the original launch threshold was not met. The private runner now requires the full threshold at both checks. At 13:28:42 UTC the guest registration, configuration and storage were removed. The original player 61524, VM 41052, NAT 69724 and private ADB 48792 exited. Radio and verifier settings were restored, protected rows 0 and 1 matched their initial state and shared 5037 retained PID 16016. See `retirement.json`, `claim-removed.json` and `wrap-inventory.json`. Historical indexes and serials are not allocations.
+
+## Suppression-aware acceptance 2026-12-15
+
+**Blocked before provisioning.** After teardown, the coordinated check at 14:10:11 UTC measured 11,972,079,616 free bytes on the guest volume, 912,822,272 short of the mandatory 12 GiB. Free physical RAM was 33,850,272 KiB before deducting 12,582,912 KiB in reservations. No new guest, serial, installation, inference, dispatch or shutdown occurred. The protected rows, process inventory, reservations and listener were unchanged. Do not assign the previous guest's results to this build.
+
+The fresh `.assistantpoc` pair was built offline at `1cca62ca09affd927290fb86073fd9af6130e3cf` with the corrected text observer and JVM cases from `630bdba7dabbdcadb69a513acfa7efaa49061b64`. Private store: `qa-artifacts/assistant-poc/<sha256>/`; receipts: `qa-artifacts/assistant-poc/runtime-evidence/20261215-speech/`. `candidate.json` records source and input digests. Both signatures verified. Production sources, prompt, schema, model and Assistant native bridge match `6f74aa4f`; only the rebuilt speech backend library differs among app ZIP entries.
+
+| Artifact | Bytes | SHA-256 |
+|---|---:|---|
+| `Utterlane-assistant-poc.apk` | 116,600,906 | `700c4a4c1392849e38f1d17c215c256f8d40c8cc80bebfe4e630720c5d7bdc47` |
+| `Utterlane-assistant-poc-tests.apk` | 1,438,097 | `ddd22d4ab365c816873cd03e00674cef96655a98e432349f8100f51e2b38acbf` |
+
+| Required check | Evidence and remaining limit |
+|---|---|
+| Single active proposal with exact alias, no suppression; otherwise reject | Seven focused JVM checks passed, one model-free case skipped with packaged weights. Includes zero, multiple, suppressed-only, mixed, partial aliases and independent negation guards. See the two `TEST-*.xml` files. |
+| Three disconnected real replies before assertions; no activity or call | `replay-corrected.json` and `host-verdict-checks.json` accept the prior three decisions and reject invalid controls. **Fresh run blocked.** No new raw replies or paraphrase. |
+| Transcribe default, drag and dismiss, hold, two circles, slide, off-target release, cancel, icon change and no capture before tap | **Not run.** Compiled observer uses compatible window inspection on the main thread and excludes the persistent microphone from the options. |
+| Synthetic “Call my wife.” through the shared panel to exact production dial dispatch, no call | **Not run.** `tools/qa/assistant_fixtures.py` at `84203b9e66b15e946598464b52261de5ce2d00ec` verifies size and SHA-256 at source, binary transfer, private staging and final path. Both WAVs survived a local pipe test; truncated and modified copies were rejected. The pinned 674,342,400-byte model was verified only on the host. |
+| Populated dialer | **Target-blocked on the previous guest.** Six local SDK packages inspected: two have no executable DEX, two require API 29, and the two with DEX and compatible minimum SDK require a separate dialer support library. No standalone compatible fixture established. Confirm the guest library and handler before use. |
+| No text in editors, clipboard, preview, history, archive, queue or recovery; cancel, switch back and reopen | **Not run.** The observer checks an untouched editor and clipboard, private scratch disposal, no additional dispatch, ordinary “bicycle” insertion and cold reopen. Failed delivery may retain recoverable audio only. |
+
+**Confirmed defects.** The previous observer conflated an empty active list with an actionable proposal; the later strict check incorrectly failed valid suppression. Both corrections are verified by host replay. The previous staging error omitted the returned digest; the new helper records it before rejecting a mismatch. The historical mismatch's cause remains unknown.
+
+**Untested paths and next step.** With sufficient time and space, recheck both actual 12 GiB admissions, coordinated RAM and exclusive identity. Reuse the verified pair, verify installed bytes, and run text first; only on success stage the three inputs and run speech on the same disconnected guest. Require an actual dialer for visual credit and retain the independent exact-intent and no-call observations if none resolves. Retire the guest and verify process exit. This API 28 exercise cannot establish Android 10+ foreground-service behavior or native ARM64 results.
 
 ## Try it
 
