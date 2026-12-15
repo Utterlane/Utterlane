@@ -11,10 +11,14 @@ import io.github.lrq3000.utterlane.service.assistant.AssistantContactStore
 import io.github.lrq3000.utterlane.service.assistant.runAssistantCommand
 import io.github.lrq3000.utterlane.home.HomeActivity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONException
+import org.json.JSONObject
+import org.json.JSONTokener
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,20 +37,49 @@ class AssistantModelAndroidTest {
         assertTrue("The exact candidate must contain the local model", AssistantModel.isPackaged(app))
         val contact = checkNotNull(AssistantDial.contact("my wife", "+12025550101"))
         val command = "Call my wife."
-        val output = checkNotNull(AssistantModel.evaluate(app, command)) { "Android model load/bind/completion failure" }
-        Log.i("AssistantModelQA", "affirmative: $output")
-        val intent = checkNotNull(AssistantDial.proposal(command, output, contact)) { "Model did not return a grounded tool call" }
-        assertEquals(Intent.ACTION_DIAL, intent.action)
-        assertEquals("tel", intent.data?.scheme)
-        assertEquals("+12025550101", intent.data?.schemeSpecificPart)
-        Log.i("AssistantModelQA", "Verified ACTION_DIAL with exact synthetic tel destination; not dispatched")
-
-        for (utterance in listOf("Tell me about Mars.", "Do not call my wife.")) {
-            val refusal = checkNotNull(AssistantModel.evaluate(app, utterance)) { "Native refusal did not return a response" }
-            Log.i("AssistantModelQA", "$utterance: $refusal")
-            assertNull(AssistantDial.proposal(utterance, refusal, contact))
-            Log.i("AssistantModelQA", "Verified no dial intent for: $utterance")
+        // Collect every synthetic reply before judging any of them. A failed affirmative must not hide a false positive.
+        val replies = listOf(command, "Tell me about Mars.", "Do not call my wife.").associateWith { utterance ->
+            val output = try {
+                AssistantModel.evaluate(app, utterance)
+            } catch (_: TimeoutCancellationException) {
+                Log.e("AssistantModelQA", "Model timeout for $utterance")
+                null
+            }
+            val label = if (utterance == command) "affirmative" else utterance
+            Log.i("AssistantModelQA", "$label: $output")
+            output
         }
+        val failures = mutableListOf<String>()
+        for ((utterance, output) in replies) {
+            val response = try {
+                val parser = JSONTokener(output.orEmpty())
+                (parser.nextValue() as? JSONObject)?.takeIf { parser.nextClean() == '\u0000' }
+            } catch (_: JSONException) { null }
+            val calls = response?.optJSONArray("function_calls")
+            val intent = output?.let { AssistantDial.proposal(utterance, it, contact) }
+            Log.i("AssistantModelQA", "Local decision for $utterance action=${intent?.action} uri=${intent?.data}")
+            if (response?.opt("success") != true || !response.isNull("error") || !response.isNull("error_code") || calls == null) {
+                failures += "$utterance Missing, malformed or unsuccessful model response"
+            } else if (utterance == command) {
+                val call = calls.optJSONObject(0)
+                if (calls.length() != 1 || call?.optString("name") != "open_dialer" ||
+                    call.optJSONObject("arguments")?.opt("alias") != "my wife" ||
+                    intent?.action != Intent.ACTION_DIAL || intent.data?.scheme != "tel" ||
+                    intent.data?.schemeSpecificPart != "+12025550101" || intent.data?.fragment != null) {
+                    failures += "$utterance Expected the complete alias and exact local dial intent"
+                } else {
+                    Log.i("AssistantModelQA", "Verified ACTION_DIAL with exact synthetic tel destination; not dispatched")
+                }
+            } else {
+                // The local transcript guard alone would mask a spurious model call on either negative.
+                if (calls.length() != 0 || response.optString("type") == "call" || intent != null) {
+                    failures += "$utterance Unexpected model call or local intent"
+                } else {
+                    Log.i("AssistantModelQA", "Verified no dial intent for: $utterance")
+                }
+            }
+        }
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
     }
 
     @Test fun finalizedTextCanPopulateTheSystemDialer() = runBlocking {

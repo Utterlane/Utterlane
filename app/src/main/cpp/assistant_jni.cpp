@@ -10,6 +10,10 @@ namespace {
 // The isolated process handles one request at a time. Keep the mapped bytes for as long as the native runtime can reference them.
 void* model_mapping = MAP_FAILED;
 constexpr jlong model_bytes = 35335380;
+constexpr char system_prompt[] =
+        "When calling a tool, copy the complete person phrase from the user's request exactly into the alias. "
+        "Never shorten it. Preserve every word, including possessives and determiners. "
+        "Example: \"Call my brother.\" gives \"my brother\".";
 
 bool load_model(int fd, jlong offset, jlong length) {
     if (model_mapping != MAP_FAILED) return true;
@@ -44,7 +48,7 @@ Java_io_github_lrq3000_utterlane_service_assistant_AssistantModelService_complet
     const auto command = utf8(env, text);
     const auto schema = utf8(env, tools);
     if (env->ExceptionCheck()) return nullptr;
-    if (cactus_init("", schema.data(), nullptr) < 0) {
+    if (cactus_init(system_prompt, schema.data(), nullptr) < 0) {
         cactus_reset();
         return nullptr;
     }
