@@ -1,0 +1,1 @@
+Whistle adds an optional offline CPU speech model. Live dictation keeps priority over queued files, retries keep their model, and saved checkpoints survive service shutdown.

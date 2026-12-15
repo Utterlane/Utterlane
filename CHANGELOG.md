@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## [2.8.0] - 2026-12-15
+
+### Added
+- Optional offline CPU recognition with the Whistle backend: select it in Settings and import its verified, pinned model. Its portable native speech decoder is compiled from vendored source and loaded only in the recognition worker.
+
+### Fixed
+- Live dictation keeps priority when a queued file needs another model: incompatible saved work checkpoints at a safe boundary and resumes when the live model lease is released.
+- A failed file transcription now keeps the model used for the attempt, so the same-model retry is offered only when that provenance exists.
+- When queue service cancellation interrupts shutdown, a sealed checkpoint is retained as a paused job with explicit Continue or Stop; a cancelled runner does not restart automatically.
+
 ## [2.7.1] - 2026-12-12
 
 ### Fixed
