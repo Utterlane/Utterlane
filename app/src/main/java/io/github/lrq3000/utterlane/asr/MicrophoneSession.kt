@@ -130,11 +130,12 @@ class MicrophoneSession(
                 speakerAvailabilityObserver = launch {
                     try {
                         if (app.settingsRepository.speakerCount.first() != 1) {
-                            kotlinx.coroutines.flow.combine(speakerControl.state, app.diarizationModels.downloadState) { requested, model ->
-                                requested to model
-                            }.collect { (requested, model) ->
-                                if (model == ModelManager.DownloadState.Ready) metrics.speakerModelNeeded(false)
-                                else if (requested == true) metrics.speakerModelNeeded()
+                            kotlinx.coroutines.flow.combine(speakerControl.state, app.diarizationModels.downloadState,
+                                app.modelManager.selected) { requested, speakerModel, speechModel ->
+                                requested == true && speakerModel != ModelManager.DownloadState.Ready &&
+                                    speechModel.supportsAutomaticSpeakerAlignment
+                            }.collect { needsModel ->
+                                metrics.speakerModelNeeded(needsModel)
                             }
                         }
                     } catch (e: CancellationException) { throw e }
@@ -228,8 +229,14 @@ class MicrophoneSession(
                             saved.rolling?.commitAsr(samples, (16000 * (captureOptions.asrWindowSeconds +
                                 captureOptions.asrLeftContextSeconds + captureOptions.asrRightContextSeconds)).toLong())
                         }, onSpeakerUnavailable = { reason ->
-                            if (reason == SpeakerWarning.MODEL_NEEDED) metrics.speakerModelNeeded()
-                            else scope.launch(Dispatchers.Main) { if (!cancelled) onWarning(context.getString(R.string.live_speakers_unavailable)) }
+                            when (reason) {
+                                SpeakerWarning.MODEL_NEEDED -> metrics.speakerModelNeeded()
+                                SpeakerWarning.PROCESSING_FAILED, SpeakerWarning.UNSUPPORTED_MODEL -> scope.launch(Dispatchers.Main) {
+                                    val message = if (reason == SpeakerWarning.UNSUPPORTED_MODEL) R.string.whistle_speakers_unavailable
+                                        else R.string.live_speakers_unavailable
+                                    if (!cancelled) onWarning(context.getString(message))
+                                }
+                            }
                         }) { delta ->
                             speakerLabels = session!!.hasSpeakerLabels
                             if (!cancelled) withContext(Dispatchers.Main) { onText(delta, session!!.store) }

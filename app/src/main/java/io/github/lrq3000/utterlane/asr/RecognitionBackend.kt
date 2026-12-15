@@ -23,9 +23,9 @@ interface RecognitionBackend : Closeable {
     fun endSession(sessionId: Long) {}
 }
 
-/** Identical plain-ASR ownership whether labels were disabled or a speaker cache was unavailable. Untimed custom models receive disjoint PCM. */
-internal fun RecognitionBackend.decodePlainWindow(window: AudioWindow, custom: Boolean): String {
-    val pcm = if (custom) window.samples.copyOfRange((window.ownedStart - window.startSample).toInt(),
+/** Without usable overlap timings, send only this window's owned samples so text cannot repeat at cuts. */
+internal fun RecognitionBackend.decodePlainWindow(window: AudioWindow, ownedAudioOnly: Boolean): String {
+    val pcm = if (ownedAudioOnly) window.samples.copyOfRange((window.ownedStart - window.startSample).toInt(),
         (window.ownedEnd - window.startSample).toInt()) else window.samples
     val result = transcribeWindow(pcm)
     return result.text ?: WindowText.select(result.tokens, result.timestamps, window)

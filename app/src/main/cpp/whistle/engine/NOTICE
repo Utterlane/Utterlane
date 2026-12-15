@@ -1,0 +1,9 @@
+Whistle portable C99 inference engine
+Source: https://github.com/andrisgauracs/whistle-esp32/tree/383e0088d7140a89a9111aa985671190a9048aa3/engine
+Upstream author: Andris Gauracs and contributors.
+License: Apache License, Version 2.0 (see LICENSE).
+
+Utterlane uses the container, quantization, tokenizer, and speech recognition source only. Utterlane modified nd_whistle.c and nd_whistle.h to remove the demo keyword and language retry path, make context/loop stops distinguishable from end-of-sequence, remove the speech-rate cap, propagate and clean up allocation failures, and use portable C99 math.
+
+The separately user-installed Whistle model is by Cactus Compute and is published under Apache-2.0. Utterlane does not redistribute the weights inside the APK.
+Model revision: https://huggingface.co/Cactus-Compute/whistle/tree/88cb00eeb8928ddbcd410b491584f938ba030b07

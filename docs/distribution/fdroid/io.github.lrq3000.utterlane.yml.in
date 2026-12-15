@@ -40,8 +40,7 @@ Builds:
 MaintainerNotes: |-
   Independent TranSlander fork with new identity and artwork, bounded streaming,
   optional local history, and CrispASR model support. Models are downloaded only
-  on user request or imported locally; weights are CC-BY-4.0 data, not executable
-  updates. Inference works without a network connection.
+  on user request or imported locally. Parakeet weights use CC-BY-4.0; Whistle weights use Apache-2.0. Inference works without a network connection and Whistle is compiled from vendored source.
   Native sources (including transcribe.cpp) are pinned in tools/prepare_native.py and tools/build_sherpa.py
   and downloaded before the source scanner. CMake downloads are disabled during
   compilation. ONNX Runtime 1.23.2 is MIT-licensed, fetched from Maven Central
