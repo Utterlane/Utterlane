@@ -1,12 +1,14 @@
 # Floating microphone Assistant spike
 
+**2026-12-15 verdict: the unchanged prototype launches offline on API 28, but its isolated Assistant process crashes during application startup, before model inference.** The three floating-mic journeys remain unverified. See the [API 28 run](#api-28-run-2026-12-15) for the application failure and separate test-environment limits.
+
 This is a local debug prototype. It starts at the explicitly designated default-tracking commit `16910cbf31dd69000f83b87bf24e4f1058ce1c24` (version 2.7.0, code 242). The live default branch was one commit ahead at `22918bfaf30c96e6955a3af08e8808f166f50e17`. The public delta updates links, documentation, About/Settings links and matching tests, and version metadata to 2.7.1/243; it does not change the floating microphone, capture, queue, native pins, or debug application-ID mechanism. The spike does not pull or incorporate that delta.
 
 ## Model-enabled local build
 
 - Use `qa-artifacts/assistant-poc/b9bd9cc98c51dd11da4e21d27e213ea299718d92a9ea28742881e87980308599/Utterlane-assistant-poc.apk` within the prototype worktree. APK Signature Scheme v2 verified; 116,600,906 bytes, SHA-256 `b9bd9cc98c51dd11da4e21d27e213ea299718d92a9ea28742881e87980308599`. The package is `io.github.lrq3000.utterlane.assistantpoc` version `2.7.0` (`242`), `arm64-v8a`.
 - The package contains the pinned Needle 3 weights and Cactus JNI bridge. The app starts the model in a non-exported isolated process. The package has no direct-call permission. The offline test receipt `qa-artifacts/assistant-poc/model-enabled-receipt.md` records package and Android runtime evidence separately.
-- The exact APK installed and cold-launched on the disconnected API 34 Google APIs AVD, with Android reporting `arm64-v8a` as the app ABI. This establishes package launch on that ARM64-translating guest. An intermittent host ADB connection interrupted the model and UI instrumentation, so isolated service inference, on-device command privacy, and the populated system dialer have no observed result.
+- The exact APK installed and cold-launched on a disconnected API 34 guest, with `arm64-v8a` as the app ABI. Host ADB interrupted the first attempt. The [subsequent run](#runtime-attempt-2026-12-13-offline-api-34-guest) reached the native bridge.
 
 ## Prior model-free build
 
@@ -34,7 +36,7 @@ This is a local debug prototype. It starts at the explicitly designated default-
 - Both retained APKs installed after guest-local `verifier_verify_adb_installs=0` and `package_verifier_enable=0`; the installed `base.apk` SHA-256 values matched `b9bd9cc9…` and `f5f8c386…`.
 - **Blocked by the guest's ARM64 translation.** The isolated `:assistant` process started, then thread `AssistantModel` died with `SIGILL` in `libndk_translation.so` (`ndk_translation::intrinsics::ConvertF16F32`) while executing the ARM64 Cactus bridge. The app failed closed: no tool call, no dialer, no text delivery, no call.
 - Journey 2 (model → populated dialer) failed at the first evaluation. Journeys 1 and 3 (selector, cancellation, ordinary dictation) were not run because the run stopped at the model blocker.
-- Do not use an x86_64 guest with NDK translation as evidence for this runtime. Real inference and the populated dialer require ARM64 hardware or a native ARM64 host.
+- This guest failed during ARM64 translation. That failure does not establish whether a different translation layer can run the model.
 - Evidence: `qa-artifacts/assistant-poc/runtime-evidence/check-20261213-retry/` holds the logcat with the SIGILL and tombstone header, installed paths and hashes, verifier readback and emulator log. The AVD was deleted, no matching processes remain, 5038 is closed and 5037 is unchanged.
 - The earlier `assistantRuntimeDir` packaging and JVM checks still stand; they do not establish on-device inference.
 
@@ -42,8 +44,35 @@ This is a local debug prototype. It starts at the explicitly designated default-
 
 - The installed emulator (34.1.12.0) refuses ARM64 AVDs on this x86_64 host before boot: `PANIC: Avd's CPU Architecture 'arm64' is not supported by the QEMU2 emulator on x86_64 host.`
 - The refusal is host-architecture based, so the installed ARM64 images (API 26, 27 and 29, all `google_apis/arm64-v8a`) cannot boot here. The AVD was deleted and no app was installed.
-- A valid ARM64 witness requires ARM64 hardware or an ARM64 host; neither is available to this worktree. The x86_64 NDK-translation path is already ruled out by the SIGILL above.
+- This rules out a native ARM64 guest with that emulator on this host. A translated guest is a separate compatibility test.
 - Evidence: `qa-artifacts/assistant-poc/runtime-evidence/check-20261213-arm64/emulator.log`.
+
+## API 28 run 2026-12-15
+
+The private evidence directory is `qa-artifacts/assistant-poc/runtime-evidence/20261215-api28/acceptance/`. The retained app and test APKs were used without rebuilding, changing the manifest or overriding the reported API. The guest was `agent-assistant-30faa3baf5`, index 2, serial `127.0.0.1:5559` verified against the instance's live forwarding rule, private ADB server 5038. On emulator 9.5.39.0 the readiness checks took 52.78 s: `sys.boot_completed=1`, `pm path android` returned `package:/system/framework/framework-res.apk`, API 28, x86_64, ABI list `x86_64,x86,arm64-v8a,armeabi-v7a,armeabi`. `ro.dalvik.vm.native.bridge=libnb.so` and `ro.dalvik.vm.isa.arm64=x86_64`. The ARM64 translator logged successful initialization (`9.0.7a_z.38597 RELEASE`) for both isolated processes. See `transport.json`, `guest.json` and `logcat.txt:1205,1256,2146,2186`.
+
+Both guest-local verifier settings read back `0` during `adb push` and `pm install -r -t` and were restored afterward. The installed `base.apk` hashes matched the retained files (`installed-app.json`, `installed-tests.json`):
+
+- `io.github.lrq3000.utterlane.assistantpoc` 2.7.0 (242), minSdk 26, targetSdk 36, `primaryCpuAbi=arm64-v8a`: `b9bd9cc98c51dd11da4e21d27e213ea299718d92a9ea28742881e87980308599`.
+- `io.github.lrq3000.utterlane.assistantpoc.test`: `f5f8c386bc07b7546e95c88f3d02737380e003ea4eb048c15d663b932c4decd7`.
+
+The batch ran inside the guest because disabling Wi-Fi interrupted host ADB. The shell lacked permission to broadcast `AIRPLANE_MODE`; the check waited for `airplane_mode_on=1`, `wifi_on=0`, `mobile_data=0` **and** `Active default network: none` before launching. `HomeActivity` returned `Status: ok` (`offline.txt:2`, `guest.txt`, `launch.txt`, `package-launched.txt:174–177,220`). After the batch stopped the app, Wi-Fi was restored and one scoped reconnect retrieved the receipts. The host transport timeout was separate from the test failure.
+
+### Confirmed failure
+
+The real `offlineAssistant` test below ran once and failed once. The system started `:assistant` (PID 5187) and automatically restarted it (PID 5373). Both reported `SystemServiceRegistry: No service published for: user` followed by `FATAL EXCEPTION: main`: `Unable to instantiate application io.github.lrq3000.utterlane.UtterlaneApp`. `ContextImpl.getSharedPreferences` invoked `UserManager.isUserUnlockingOrUnlocked(int)` on a null reference. `UtterlaneApp.attachBaseContext` (`UtterlaneApp.kt:31`) calls `AppLanguage.wrap` → `configuration` → `selected` (`AppLanguage.kt:22,26,18`) before the existing secondary-process guard in `onCreate` (`UtterlaneApp.kt:104–112`). The isolated service never reached JNI. The caller timed out after 20,000 ms (`logcat.txt:1804–1831,1892,2431–2456`, `crash.txt:1–48`, `model.txt:4,24–25`).
+
+There was no `SIGILL`, `Fatal signal`, `libndk_translation`, `libutterlane_assistant` or `AssistantModelQA` output in the captured log (`logcat.txt`, SHA-256 `5d4b26ea6158753e18cf8f8dcc6a441d5d561e98e2bc7df1a90f567e9c539fff`). Whether this translator can run the model is unknown. The first proposed fix is to skip UI language preference access in the isolated process before context wrapping and during configuration refresh, preserving isolation. On a separately approved build, check that the main app still honors the selected language and rerun the text-only test first. Increasing the timeout would not prevent the startup exception.
+
+### Journey evidence and open checks
+
+| Required journey | Result | Remaining evidence |
+|---|---|---|
+| 1. Hold, slide, release off-target, change icon, then tap for the shared panel | Not run after the model failure (`stages.txt`, `exit.txt`). | Observe selection without recording and the next tap. The retained speech test uses API 29 `WindowInspector.getGlobalWindowViews()` at `AssistantSpeechAndroidTest.kt:182`; its selection helper does not explicitly test off-target release. |
+| 2. Synthetic “Call my wife” → validated local alias → populated `ACTION_DIAL` | Text prerequisite failed on the first evaluation (`model.txt`, `exit.txt`: `model status=14`). The spoken journey did not run. No dialer launch or call. | Affirmative, unrelated and negated results are unknown. Independently, resolving `ACTION_DIAL` with the synthetic `tel:` URI returned `No activity found` (`dial-handler.txt`). A populated-dialer test needs a guest with a handler. |
+| 3. Cancel without paste, clipboard change, autosave, partial or replayed action; switch back and dictate | Not run. No privacy or ordinary insertion claim follows from the crash. | The host speech model and synthetic WAVs matched their pins, but guest staging failed the first digest check for Ultra Q8 (`fixture-error.txt`). The helper did not record the returned digest or stage the WAVs. This did not affect the text-only test. Verify the staged model and PCM first, then check editor, clipboard, history, queue, replay and Transcribe insertion. |
+
+This run establishes neither Android 10+ foreground-service behavior nor native ARM64 compatibility. `retirement.json` and `after.json` record player 75924 and VM 81552 exited, guest storage and registration removed, and private server 49756 closed at 11:58:26 UTC. Earlier setup attempts in the parent directory, `runtime/` and `guest-local/` ended before APK installation; each has its own retirement receipt. Protected indexes 0 and 1 remained in inventory and shared ADB 5037 retained PID 16016.
 
 ## Try it
 
@@ -73,10 +102,10 @@ The second command stores the weights uncompressed inside the APK and links the 
 
 ## Android verification after approval
 
-On the exclusively claimed synthetic guest, disconnect networking (airplane mode with Wi-Fi off), verify the APK identity, and run:
+On the exclusively claimed synthetic guest, verify the installed APK hashes and disconnect networking. Run the following only if the verified private transport stays available offline. If disabling Wi-Fi breaks ADB, run the `am instrument` portion inside the guest after checking there is no active default network, and save output there for retrieval after the app stops. See `submitted.sh` in the API 28 evidence for the exact invocation.
 
 ```powershell
-adb -s VERIFIED_EMULATOR_SERIAL shell am instrument -w -e offlineAssistant true -e class 'io.github.lrq3000.utterlane.AssistantModelAndroidTest#offlineRuntimeCanGroundOneDialProposalAndRefuseAnUnrelatedUtterance' io.github.lrq3000.utterlane.assistantpoc.test/androidx.test.runner.AndroidJUnitRunner
+adb -P VERIFIED_PRIVATE_PORT -s VERIFIED_EMULATOR_SERIAL shell am instrument -w -e offlineAssistant true -e class 'io.github.lrq3000.utterlane.AssistantModelAndroidTest#offlineRuntimeCanGroundOneDialProposalAndRefuseAnUnrelatedUtterance' io.github.lrq3000.utterlane.assistantpoc.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-That instrumentation exercises the real isolated model service with affirmative, negated, and unrelated text, then checks the exact dial intent without opening a dialer. It cannot prove the overlay, speech recognition, or activity launch. `AssistantSpeechAndroidTest` is an opt-in witness for the floating mic sequence with a pinned local speech model, synthetic PCM, a focused test editor and a clipboard sentinel. If speech input is unavailable, the separate `finalizedTextCanPopulateTheSystemDialer` test uses the real production command handler and isolated model with synthetic finalized text. Both are compile-checked, with runtime completion still outstanding. Stop at the populated dialer.
+That instrumentation first checks the affirmative model output and exact dial intent without opening a dialer, then checks unrelated and negated text. It cannot prove the overlay, speech recognition, or activity launch. `AssistantSpeechAndroidTest` is an opt-in witness for the floating mic sequence with a pinned local speech model, synthetic PCM, a focused test editor and a clipboard sentinel. If speech input is unavailable, the separate `finalizedTextCanPopulateTheSystemDialer` test uses the real production command handler and isolated model with synthetic finalized text. Both are compile-checked, with runtime completion still outstanding. Stop at the populated dialer.
