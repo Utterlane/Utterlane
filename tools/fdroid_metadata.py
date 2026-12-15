@@ -1,4 +1,4 @@
-"""Render submission metadata only for an actual 2.0.0 / 11 release commit.
+"""Render submission metadata only for an actual 2.8.0 / 244 release commit.
 
 The release SHA cannot be embedded in its own commit. Keep the reviewed recipe
 as a template and render the separate fdroiddata file after committing/tagging.
@@ -17,8 +17,8 @@ class FdroidMetadata:
         if not re.fullmatch(r"[0-9a-f]{40}", commit):
             raise ValueError("Provide the full 40-character release commit hash")
         gradle = subprocess.check_output(["git", "show", f"{commit}:app/build.gradle.kts"], cwd=ROOT, text=True)
-        if not re.search(r'versionName\s*=\s*"2\.0\.0"', gradle) or not re.search(r"versionCode\s*=\s*11\b", gradle):
-            raise ValueError("The selected commit does not contain version 2.0.0 / 11")
+        if not re.search(r'versionName\s*=\s*"2\.8\.0"', gradle) or not re.search(r"versionCode\s*=\s*244\b", gradle):
+            raise ValueError("The selected commit does not contain version 2.8.0 / 244")
         return TEMPLATE.read_text(encoding="utf-8").replace("@RELEASE_COMMIT@", commit)
 
 
