@@ -2,13 +2,14 @@
 import base64
 import os
 import pathlib
+import re
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from fdroid_metadata import FdroidMetadata
+from fdroid_metadata import EXPECTED_CODE, EXPECTED_VERSION, FdroidMetadata
 from sign_release import ReleaseSigner
 
 
@@ -91,10 +92,11 @@ class PublishingGuardsTest(unittest.TestCase):
                 FdroidMetadata().render(value)
 
     def test_fdroid_recipe_rejects_old_version_and_partial_version_match(self):
-        for gradle in ('versionName = "1.2.4"\nversionCode = 10',
-                       'versionName = "2.0.0"\nversionCode = 110'):
+        partial_code = int(f"{EXPECTED_CODE}0")
+        for version_name, version_code in (("0.0.1", 1), (EXPECTED_VERSION, partial_code)):
+            gradle = f'versionName = "{version_name}"\nversionCode = {version_code}'
             with patch("fdroid_metadata.subprocess.check_output", return_value=gradle):
-                with self.assertRaisesRegex(ValueError, "2.0.0 / 11"):
+                with self.assertRaisesRegex(ValueError, re.escape(f"{EXPECTED_VERSION} / {EXPECTED_CODE}")):
                     FdroidMetadata().render("a" * 40)
 
 
