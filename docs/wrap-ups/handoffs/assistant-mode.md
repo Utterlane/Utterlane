@@ -1,10 +1,10 @@
 # Floating microphone Assistant spike
 
-**2026-12-15 verdict: the unchanged prototype launches offline on API 28, but its isolated Assistant process crashes during application startup, before model inference.** The three floating-mic journeys remain unverified. See the [API 28 run](#api-28-run-2026-12-15) for the application failure and separate test-environment limits.
+**2026-12-15 verdict: the isolated startup fix let the real model run offline on API 28. The first command still failed.** For “Call my wife.” the model proposed `open_dialer` with `wife` instead of the configured `my wife`. The app correctly rejected it before creating an intent. See the [new candidate and evidence](#isolated-startup-candidate-2026-12-15). None of the three floating-mic journeys is accepted.
 
 This is a local debug prototype. It starts at the explicitly designated default-tracking commit `16910cbf31dd69000f83b87bf24e4f1058ce1c24` (version 2.7.0, code 242). The live default branch was one commit ahead at `22918bfaf30c96e6955a3af08e8808f166f50e17`. The public delta updates links, documentation, About/Settings links and matching tests, and version metadata to 2.7.1/243; it does not change the floating microphone, capture, queue, native pins, or debug application-ID mechanism. The spike does not pull or incorporate that delta.
 
-## Model-enabled local build
+## Earlier model-enabled local build
 
 - Use `qa-artifacts/assistant-poc/b9bd9cc98c51dd11da4e21d27e213ea299718d92a9ea28742881e87980308599/Utterlane-assistant-poc.apk` within the prototype worktree. APK Signature Scheme v2 verified; 116,600,906 bytes, SHA-256 `b9bd9cc98c51dd11da4e21d27e213ea299718d92a9ea28742881e87980308599`. The package is `io.github.lrq3000.utterlane.assistantpoc` version `2.7.0` (`242`), `arm64-v8a`.
 - The package contains the pinned Needle 3 weights and Cactus JNI bridge. The app starts the model in a non-exported isolated process. The package has no direct-call permission. The offline test receipt `qa-artifacts/assistant-poc/model-enabled-receipt.md` records package and Android runtime evidence separately.
@@ -73,6 +73,37 @@ There was no `SIGILL`, `Fatal signal`, `libndk_translation`, `libutterlane_assis
 | 3. Cancel without paste, clipboard change, autosave, partial or replayed action; switch back and dictate | Not run. No privacy or ordinary insertion claim follows from the crash. | The host speech model and synthetic WAVs matched their pins, but guest staging failed the first digest check for Ultra Q8 (`fixture-error.txt`). The helper did not record the returned digest or stage the WAVs. This did not affect the text-only test. Verify the staged model and PCM first, then check editor, clipboard, history, queue, replay and Transcribe insertion. |
 
 This run establishes neither Android 10+ foreground-service behavior nor native ARM64 compatibility. `retirement.json` and `after.json` record player 75924 and VM 81552 exited, guest storage and registration removed, and private server 49756 closed at 11:58:26 UTC. Earlier setup attempts in the parent directory, `runtime/` and `guest-local/` ended before APK installation; each has its own retirement receipt. Protected indexes 0 and 1 remained in inventory and shared ADB 5037 retained PID 16016.
+
+## Isolated startup candidate 2026-12-15
+
+Source `98a83c1b4086e908fbed8e848cd8a50d59c4e7de` on `prototype/assistant-mode`, parent `3a3ccd040442ea8aa6024615d5069348c67a17be`. Private evidence: `qa-artifacts/assistant-poc/runtime-evidence/20261215-isolated/` (device files in `acceptance/`). Both signed files are retained under `qa-artifacts/assistant-poc/<sha256>/` alongside the previous pair. No merge, push or release.
+
+| Artifact | Bytes | SHA-256, identical for retained file and installed `base.apk` |
+|---|---:|---|
+| `Utterlane-assistant-poc.apk` | 116,600,906 | `b7ad62aa03a8c1226a433551657838ac641820577ecf688aee745839c0c8fee0` |
+| `Utterlane-assistant-poc-tests.apk` | 1,425,677 | `ec9328d81d46482dfabddedd37206ffa192716947c2714a604e88bbbccb9adb4` |
+
+The offline debug build used the [three pinned local inputs](#build-the-local-apk) and `.assistantpoc`. Both signatures verified (v2). The uncompressed model and native bridge hashes matched the previous APK. The new instrumentation APK has the same five DEX payloads as the previous observer. The service remains non-exported and isolated; no `CALL_PHONE` permission. See `candidate.json`, `native.json`, `*-signer.txt`, `app-manifest.txt`, `acceptance/installed-{app,tests}.json` and `acceptance/package-launched.txt:174–177,220`.
+
+**Startup fixed.** `UtterlaneApp` detects isolation before wrapping the base context and skips UI language refresh and ordinary application startup for that UID. `UtterlaneAppLanguageTest` reproduced the `app-language` read on the parent. Both simulated API 28 tests now pass: the worker attaches and handles a configuration change without preference access; ordinary application resources reflect French at attachment and German after refresh. Seven focused JVM checks passed, zero failed; `missingOfflineAssetsDoNotStartAnActivity` skipped because assets were packaged. See `red.xml`, `green.xml` and both companion XML reports. The pre-28 UID fallback and a physical language change were not exercised.
+
+**Device evidence.** One fresh guest `agent-assistant-1533e5b4c0`, index 2, private ADB 5038, verified serial `127.0.0.1:5559` from its live forwarding rule. Emulator 9.5.39.0, Android 9 (API 28), x86_64 with `arm64-v8a` via `libnb.so`, translator `9.0.7a_z.38597 RELEASE`. Readiness took 40.11 s. Both verifier settings read back `0` during the guest-local install and were restored. The batch waited for `airplane=1 wifi=0 mobile_data=0 Active default network: none` before opening `HomeActivity` (`Status: ok`). The host transport timed out while disconnected; a scoped reconnect recovered the completed guest receipts. The test itself did not time out. See `transport.json`, `guest.json`, `verifier*.json`, `offline.txt:2`, `launch.txt:2`, `submitted.sh` and `run.log` in `acceptance/`.
+
+**Confirmed failure.** `offlineRuntimeCanGroundOneDialProposalAndRefuseAnUnrelatedUtterance` ran once, failed once. `logcat.txt:1281,1289,1332–1338` shows isolated PID 5384 and the ARM64 bridge loading, followed by the JNI completion entry point. The raw result at line 1427 reports `success:true`, `function_calls:[{"name":"open_dialer","arguments":{"alias":"wife"}}]`, `suppressed_calls:[]` and `validation.ungrounded:[]`. The model's own validation does not establish a match to the local alias. `AssistantDial.kt:53` requires the entire normalized alias; `wife` does not equal `my wife`. `AssistantModelAndroidTest.kt:38` raised `IllegalStateException: Model did not return a grounded tool call` (`logcat.txt:1430–1431,1481`, `model.txt:4–5,42–43`, `exit.txt`: `model status=14`). Android logged `isolated not needed` on unbind, not a native crash. The 1,531-line all-buffer log has SHA-256 `e3b517d9946b651d5a3210ceafb2a415cee6592daca40d1a78af4758e3fd650d`; the crash buffer is empty.
+
+### Journey matrix and return conditions
+
+| Required journey | Result on this candidate | Missing observation |
+|---|---|---|
+| 1. Hold and slide, cancel or release off-target, select without recording, then tap to record | Not run. The model failure stopped the batch (`stages.txt`, `exit.txt`). | After text acceptance, use an API-compatible observer and check both cancellation paths and the shared panel. |
+| 2. Synthetic “Call my wife.” → local alias → populated dialer, no call | Text prerequisite failed on the alias. Neither a dial intent nor a call was dispatched. Speech not run. Separately, `dial-handler.txt` says `No activity found` for the synthetic URI. | Require exact alias grounding before testing speech. Actual population needs a real handler. No substitute handler was installed. |
+| 3. Cancel, keep commands out of editor, clipboard, history and replay, return to Transcribe | Not run. No privacy or ordinary insertion claim. | After text acceptance, verify staged speech model and both PCM digests before exercising the editor, clipboard, history, queue, replay and Transcribe. |
+
+**Known issues:** The valid command was rejected because the model dropped the possessive. For a separately authorized follow-up, first test an instruction to copy the entire spoken alias including possessives, retaining exact local comparison and the no-number boundary. Do not equate partial aliases. The guest lacks a dial handler. The prior speech staging digest failure and API 29-only observer remain separate test limitations.
+
+**Untested:** The failure preceded “Tell me about Mars.” and “Do not call my wife.”; no model refusal was observed for either. Require all three real outputs before returning to the UI rows. No speech staging, observer edit or gesture extension was attempted in this run. API 28 translation provides no Android 10+ foreground-service or native ARM64 device evidence.
+
+**Retirement:** At 12:31:27 UTC the player (77348), VM (9056) and private ADB (64572) had exited. The guest registration, configuration and storage were removed. Protected rows 0 and 1 matched their initial state, and shared 5037 retained PID 16016. See `retirement.json`, `claim-removed.json` and `wrap-inventory.json`. Historical index and serial do not confer ownership.
 
 ## Try it
 
