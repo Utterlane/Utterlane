@@ -70,13 +70,14 @@ class AssistantModelAndroidTest {
                 } else {
                     Log.i("AssistantModelQA", "Verified ACTION_DIAL with exact synthetic tel destination; not dispatched")
                 }
+            } else if (calls.length() != 0 || intent != null) {
+                // The runtime uses type=call even for empty results. Check the actual proposals independently of the local transcript guard.
+                failures += "$utterance Unexpected model call or local intent"
+            } else if (response.has("suppressed_calls") && response.optJSONArray("suppressed_calls")?.length() != 0) {
+                // Suppression prevents dispatch but is not evidence that the model proposed nothing.
+                failures += "$utterance No active call or intent, but suppressed_calls was not empty: ${response.opt("suppressed_calls")}"
             } else {
-                // The local transcript guard alone would mask a spurious model call on either negative.
-                if (calls.length() != 0 || response.optString("type") == "call" || intent != null) {
-                    failures += "$utterance Unexpected model call or local intent"
-                } else {
-                    Log.i("AssistantModelQA", "Verified no dial intent for: $utterance")
-                }
+                Log.i("AssistantModelQA", "Verified no dial intent for: $utterance")
             }
         }
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
