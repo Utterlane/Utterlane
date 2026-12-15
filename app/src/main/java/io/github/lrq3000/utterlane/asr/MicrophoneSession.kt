@@ -335,7 +335,9 @@ class MicrophoneSession(
                         catch (e: Exception) { Log.e("MicrophoneSession", "Discard persistence failed; still finalizing audio", e) }
                         try {
                             recording?.let {
-                                it.finish((failure != null && failure.kind != SessionFailure.Kind.NO_SPEECH) || cancelled)
+                                // An explicit Assistant cancel already dismissed the take. Marking it interrupted here would re-enable recovery on history-kept audio. Quit and reset still checkpoint unfinished work.
+                                val interrupted = cancelled && !(privateCommand && discardRequested)
+                                it.finish((failure != null && failure.kind != SessionFailure.Kind.NO_SPEECH) || interrupted)
                                 audioFinalized = it.writtenSamples > 0
                             }
                         }

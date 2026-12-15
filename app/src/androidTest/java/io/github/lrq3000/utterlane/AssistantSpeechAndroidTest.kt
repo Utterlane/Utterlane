@@ -205,7 +205,9 @@ class AssistantSpeechAndroidTest {
                 }
                 source = OnboardingRecognitionAndroidTest.FixtureCapture(call)
             }
-            val retained = app.recordingHistory.list().filter { it.needsRecovery }.map { it.id }
+            val beforeCancel = app.recordingHistory.list()
+            val retained = beforeCancel.filter { it.needsRecovery }.map { it.id }.toSet()
+            val keepAudio = settings.audioHistoryEnabled.first() && settings.audioHistoryRetention.first() != io.github.lrq3000.utterlane.history.HistoryRetention.NONE
 
             begin(assistant, source)
             done() // Only enabled during active capture, not while the panel is still being prepared.
@@ -214,8 +216,14 @@ class AssistantSpeechAndroidTest {
             await("cancelled capture released", 60_000) { idle() }
             assertNull(node { it.packageName?.toString()?.contains("dialer") == true && it.isVisibleToUser })
             assertPrivate(baseline, expectedLaunches)
-            assertEquals(retained, app.recordingHistory.list().filter { it.needsRecovery }.map { it.id })
-            receipt("Cancellation verified; no further dispatch or new recovery")
+            val afterCancel = app.recordingHistory.list()
+            assertEquals(retained, afterCancel.filter { it.needsRecovery }.map { it.id }.toSet())
+            val added = afterCancel.filter { entry -> beforeCancel.none { it.id == entry.id } }
+            if (keepAudio) {
+                val saved = added.single()
+                assertTrue(saved.samples == call.size.toLong() && saved.part(0).isFile && !saved.recovered && saved.status == "saved")
+            } else assertTrue(added.isEmpty())
+            receipt("Cancellation verified; no further dispatch or new recovery; kept audio=$keepAudio, preexisting recovery=${retained.size}")
 
             if (!dispatch) {
                 // Finish an unrelated utterance through real recognition and inference. Only its audio can become recoverable.
@@ -293,7 +301,11 @@ class AssistantSpeechAndroidTest {
             assertEquals(1, saved.count { it.contains("bicycle", true) && !it.contains("wife", true) })
             assertEquals(if (identical) 1 else 0, saved.count { isCallPhrase(it) })
             if (identical) {
-                val recovery = app.recordingHistory.list().single { it.needsRecovery }
+                // A failed take from a prior build must survive an in-place update and must not hide a new recovery.
+                val prior = InstrumentationRegistry.getArguments().getString("priorRecovery")
+                val pending = app.recordingHistory.list().filter { it.needsRecovery }
+                if (prior != null) assertTrue(pending.any { it.id == prior })
+                val recovery = pending.single { it.id != prior }
                 assertEquals("ASSISTANT", recovery.failureKind)
                 assertTrue(recovery.samples > 0 && recovery.part(0).isFile)
             }
