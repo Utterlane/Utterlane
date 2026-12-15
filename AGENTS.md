@@ -153,6 +153,7 @@ When bumping a version, update all of these:
 
 **Git commits:**
 - Never include `Co-Authored-By` in commit messages
+- Merge commits: the second line must reference what the merge integrates, for example `Merges PR #5, closes #12`. List every pull request merged and every issue addressed.
 
 ## Architecture
 
