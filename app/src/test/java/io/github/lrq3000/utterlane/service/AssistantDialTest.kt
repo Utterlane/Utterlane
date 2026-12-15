@@ -29,6 +29,13 @@ class AssistantDialTest {
         assertTrue(action.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
     }
 
+    @Test fun droppingTheSpokenPossessiveDoesNotMatchEitherAlias() {
+        val shortened = proposal.replace("\"my wife\"", "\"wife\"")
+        val bare = checkNotNull(AssistantDial.contact("wife", "+12025550102"))
+        assertNull(AssistantDial.proposal("Call my wife.", shortened, contact))
+        assertNull(AssistantDial.proposal("Call my wife.", shortened, bare))
+    }
+
     @Test fun failedSuppressedOrUngroundedProposalsNeverProduceAnIntent() {
         val refused = listOf(
             """{"type":"respond","success":true,"function_calls":[]}""",

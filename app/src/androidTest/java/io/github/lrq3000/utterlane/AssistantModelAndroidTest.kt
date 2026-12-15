@@ -37,12 +37,15 @@ class AssistantModelAndroidTest {
         Log.i("AssistantModelQA", "affirmative: $output")
         val intent = checkNotNull(AssistantDial.proposal(command, output, contact)) { "Model did not return a grounded tool call" }
         assertEquals(Intent.ACTION_DIAL, intent.action)
+        assertEquals("tel", intent.data?.scheme)
         assertEquals("+12025550101", intent.data?.schemeSpecificPart)
+        Log.i("AssistantModelQA", "Verified ACTION_DIAL with exact synthetic tel destination; not dispatched")
 
         for (utterance in listOf("Tell me about Mars.", "Do not call my wife.")) {
             val refusal = checkNotNull(AssistantModel.evaluate(app, utterance)) { "Native refusal did not return a response" }
             Log.i("AssistantModelQA", "$utterance: $refusal")
             assertNull(AssistantDial.proposal(utterance, refusal, contact))
+            Log.i("AssistantModelQA", "Verified no dial intent for: $utterance")
         }
     }
 

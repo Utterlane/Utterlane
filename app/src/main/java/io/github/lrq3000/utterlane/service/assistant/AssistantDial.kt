@@ -15,7 +15,7 @@ import java.util.Locale
 internal object AssistantDial {
     const val TRANSCRIPT_LIMIT = 1024
     const val TOOL = "open_dialer"
-    const val TOOLS = """[{"name":"open_dialer","description":"Open the phone dialer for a person the user explicitly asks to call. Never place the call.","parameters":{"type":"object","properties":{"alias":{"type":"string","description":"The exact name or relationship spoken by the user, without the word call"}},"required":["alias"],"additionalProperties":false}}]"""
+    const val TOOLS = """[{"name":"open_dialer","description":"Open the dialer only for an explicit affirmative request to call someone. Never place a call. Do not use for negated or unrelated requests.","parameters":{"type":"object","properties":{"alias":{"type":"string","description":"Copy the entire phrase after 'call' verbatim, including leading possessives and determiners such as 'my', 'our' or 'the'. Omit only final punctuation. Example: 'Call my sister.' gives 'my sister'."}},"required":["alias"],"additionalProperties":false}}]"""
 
     data class Contact(val alias: String, val number: String)
 
