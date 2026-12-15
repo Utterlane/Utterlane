@@ -34,6 +34,16 @@ class AssistantDialTest {
         val bare = checkNotNull(AssistantDial.contact("wife", "+12025550102"))
         assertNull(AssistantDial.proposal("Call my wife.", shortened, contact))
         assertNull(AssistantDial.proposal("Call my wife.", shortened, bare))
+        assertNull(AssistantDial.proposal("Call my wife.", proposal.replace("\"my wife\"", "\"my\""), contact))
+    }
+
+    @Test fun onlyOneActiveCallWithNoSuppressedCallsCanYieldAnIntent() {
+        // Use an affirmative transcript so its independent negation guard cannot mask a broken proposal check.
+        val call = """{"name":"open_dialer","arguments":{"alias":"my wife"}}"""
+        for ((active, suppressed) in listOf("[]" to "[]", "[]" to "[$call]", "[$call]" to "[$call]", "[$call,$call]" to "[]")) {
+            val result = """{"type":"call","success":true,"function_calls":$active,"suppressed_calls":$suppressed}"""
+            assertNull(result, AssistantDial.proposal("Call my wife.", result, contact))
+        }
     }
 
     @Test fun failedSuppressedOrUngroundedProposalsNeverProduceAnIntent() {

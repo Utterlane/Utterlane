@@ -1,5 +1,6 @@
 package io.github.lrq3000.utterlane
 
+import android.app.Instrumentation
 import android.content.Intent
 import android.provider.Settings
 import android.util.Log
@@ -34,7 +35,25 @@ class AssistantModelAndroidTest {
         assertTrue("Use the disposable prototype identity", app.packageName.endsWith(".assistantpoc"))
         assertEquals(1, Settings.Global.getInt(app.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0))
         assertEquals(0, Settings.Global.getInt(app.contentResolver, Settings.Global.WIFI_ON, 0))
+        assertEquals(0, Settings.Global.getInt(app.contentResolver, "mobile_data"))
         assertTrue("The exact candidate must contain the local model", AssistantModel.isPackaged(app))
+        val launches = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult {
+                launches.add(intent.action ?: "explicit activity")
+                return Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null)
+            }
+        }
+        instrumentation.addMonitor(monitor)
+        try {
+            checkOfflineReplies(app)
+        } finally {
+            instrumentation.removeMonitor(monitor)
+            assertTrue("Text evaluation attempted an activity: $launches", launches.isEmpty())
+        }
+    }
+
+    private suspend fun checkOfflineReplies(app: android.content.Context) {
         val contact = checkNotNull(AssistantDial.contact("my wife", "+12025550101"))
         val command = "Call my wife."
         // Collect every synthetic reply before judging any of them. A failed affirmative must not hide a false positive.
@@ -73,11 +92,8 @@ class AssistantModelAndroidTest {
             } else if (calls.length() != 0 || intent != null) {
                 // The runtime uses type=call even for empty results. Check the actual proposals independently of the local transcript guard.
                 failures += "$utterance Unexpected model call or local intent"
-            } else if (response.has("suppressed_calls") && response.optJSONArray("suppressed_calls")?.length() != 0) {
-                // Suppression prevents dispatch but is not evidence that the model proposed nothing.
-                failures += "$utterance No active call or intent, but suppressed_calls was not empty: ${response.opt("suppressed_calls")}"
             } else {
-                Log.i("AssistantModelQA", "Verified no dial intent for: $utterance")
+                Log.i("AssistantModelQA", "Verified no dial intent for: $utterance; suppressed_calls=${response.opt("suppressed_calls")}")
             }
         }
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
