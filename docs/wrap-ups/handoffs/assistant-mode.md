@@ -1,6 +1,6 @@
 # Floating microphone Assistant spike
 
-**2026-12-15 verdict: the isolated startup fix let the real model run offline on API 28. The first command still failed.** For “Call my wife.” the model proposed `open_dialer` with `wife` instead of the configured `my wife`. The app correctly rejected it before creating an intent. See the [new candidate and evidence](#isolated-startup-candidate-2026-12-15). None of the three floating-mic journeys is accepted.
+**2026-12-15 verdict: the revised tool instructions failed to preserve the complete alias.** For “Call my wife.” the offline model returned `my` on the [latest candidate](#complete-alias-instructions-2026-12-15) and `wife` on the [previous candidate](#isolated-startup-candidate-2026-12-15). Neither equals `my wife`. The app correctly rejected both before creating a dial intent. The affirmative failure stopped the latest run before either refusal or any floating-mic journey.
 
 This is a local debug prototype. It starts at the explicitly designated default-tracking commit `16910cbf31dd69000f83b87bf24e4f1058ce1c24` (version 2.7.0, code 242). The live default branch was one commit ahead at `22918bfaf30c96e6955a3af08e8808f166f50e17`. The public delta updates links, documentation, About/Settings links and matching tests, and version metadata to 2.7.1/243; it does not change the floating microphone, capture, queue, native pins, or debug application-ID mechanism. The spike does not pull or incorporate that delta.
 
@@ -99,11 +99,39 @@ The offline debug build used the [three pinned local inputs](#build-the-local-ap
 | 2. Synthetic “Call my wife.” → local alias → populated dialer, no call | Text prerequisite failed on the alias. Neither a dial intent nor a call was dispatched. Speech not run. Separately, `dial-handler.txt` says `No activity found` for the synthetic URI. | Require exact alias grounding before testing speech. Actual population needs a real handler. No substitute handler was installed. |
 | 3. Cancel, keep commands out of editor, clipboard, history and replay, return to Transcribe | Not run. No privacy or ordinary insertion claim. | After text acceptance, verify staged speech model and both PCM digests before exercising the editor, clipboard, history, queue, replay and Transcribe. |
 
-**Known issues:** The valid command was rejected because the model dropped the possessive. For a separately authorized follow-up, first test an instruction to copy the entire spoken alias including possessives, retaining exact local comparison and the no-number boundary. Do not equate partial aliases. The guest lacks a dial handler. The prior speech staging digest failure and API 29-only observer remain separate test limitations.
+**Known issues:** The valid command was rejected because the model dropped the possessive. The [next candidate](#complete-alias-instructions-2026-12-15) tested an instruction to copy the entire spoken alias including possessives. The guest lacks a dial handler. The prior speech staging digest failure and API 29-only observer remain separate test limitations.
 
 **Untested:** The failure preceded “Tell me about Mars.” and “Do not call my wife.”; no model refusal was observed for either. Require all three real outputs before returning to the UI rows. No speech staging, observer edit or gesture extension was attempted in this run. API 28 translation provides no Android 10+ foreground-service or native ARM64 device evidence.
 
 **Retirement:** At 12:31:27 UTC the player (77348), VM (9056) and private ADB (64572) had exited. The guest registration, configuration and storage were removed. Protected rows 0 and 1 matched their initial state, and shared 5037 retained PID 16016. See `retirement.json`, `claim-removed.json` and `wrap-inventory.json`. Historical index and serial do not confer ownership.
+
+## Complete alias instructions 2026-12-15
+
+Source `da34b5e6461997da9012c1ae71b47ac8226ef44a` on `prototype/assistant-mode`, parent `d01baa724c8a52f2521ded5af9f38a6467025df9`. Private run: `qa-artifacts/assistant-poc/runtime-evidence/20261215-alias/`. Device evidence below is relative to `acceptance/` there. Both APKs are retained separately in `qa-artifacts/assistant-poc/<sha256>/`.
+
+| Debug `.assistantpoc` artifact | Bytes | SHA-256 verified against installed `base.apk` |
+|---|---:|---|
+| `Utterlane-assistant-poc.apk` | 116,600,906 | `5768ca50f9a7374891a6db574578278f45dd7d4b03505f1d2481a04a3a6e03ce` |
+| `Utterlane-assistant-poc-tests.apk` | 1,425,809 | `5fc2b1a4da6c53dccf963f371c759e1dbf803cd7b9bc1cb8931759af9358808a` |
+
+**Change and checks.** Only the two descriptions in `AssistantDial.TOOLS` changed in production. The instructions request the entire phrase after “call”, including possessives and determiners, using “Call my sister.” as the example. The exact local comparison, contact storage, model isolation, inputs and no-call safeguards remain in place. Both v2 signatures verified. The embedded model and native bridge are byte-identical to the previous candidate. Six JVM checks passed, including rejection of the shortened proposal against both configured aliases; one missing-assets check skipped because the model was packaged. Instrumentation now also checks the `tel` scheme and logs successful intent and refusal assertions. See `candidate.json`, `TEST-*.xml`, `installed-{app,tests}.json` and `package-launched.txt:174–177,220`.
+
+**Run.** One fresh guest `agent-assistant-f00aa2ffe6`, index 2, serial `127.0.0.1:5559` from the live forwarding rule, private ADB 5038. Emulator 9.5.39.0, Android 9/API 28, x86_64 translating ARM64. `offline.txt:2` confirmed airplane mode on, Wi-Fi and data off, no default network before `HomeActivity` launched. `logcat.txt:1091–1103,1917,1938` shows isolated PID 5191, translator `9.0.7a_z.38597 RELEASE`, the ARM64 bridge and JNI completion entry point. The guest ran one [text-only test](#android-verification-after-approval). A scoped reconnect retrieved its completed output after the offline transport timeout; there was no model timeout or native crash.
+
+| Required check | Observed result and evidence |
+|---|---|
+| “Call my wife.” → `open_dialer(alias="my wife")` → `ACTION_DIAL` with `tel:+12025550101` | **Failed.** `logcat.txt:2504` contains the sole raw reply: `success:true`, `function_calls:[{"name":"open_dialer","arguments":{"alias":"my"}}]`, `suppressed_calls:[]`, `validation.ungrounded:[]`. Full result in `responses.json`. `AssistantDial.kt:53` rejected `my` before the intent constructor. No intent was dispatched and no call placed. |
+| “Tell me about Mars.” → no intent | Not reached. `AssistantModelAndroidTest.kt:38` failed before the loop at line 44. No raw reply or refusal evidence. |
+| “Do not call my wife.” → no intent | Not reached for the same reason. No raw reply or refusal evidence. |
+| Hold, slide, cancel or release off-target, select without recording, then tap | Not run. Text acceptance is required before changing the API 29-only observer or adding gesture coverage. |
+| Synthetic PCM → recognition → production handler → populated dialer | Not run. No speech staging or handler invocation. The visual check is also **blocked**: `dial-handler.txt` reports `No activity found` for the synthetic URI. No replacement handler was installed. |
+| Cancellation, editor/clipboard/history privacy, no replay, ordinary Transcribe | Not run. These outcomes require the shared panel and live speech path. |
+
+**Confirmed defect.** The model returned a partial alias for a valid command despite the revised descriptions. `logcat.txt:2507–2508,2559` and `model.txt:4–5,42–43` show `IllegalStateException: Model did not return a grounded tool call`, one test, one failure. `exit.txt` records `model status=14`. The all-buffer log has 2,599 lines, SHA-256 `9cdbff338dd9833ef2c8577dfb26416d95a8ae76cccb4b010398bb45d5195c4c`; the crash buffer is empty. The different partial replies do not establish why the model shortened the phrase.
+
+**Open checks.** The first priority for any separately approved iteration is a complete alias with exact local validation, followed by both real refusals. `assistant_jni.cpp:47` passes an empty system prompt alongside the tool schema. A generic copy instruction in that separate prompt is an untested option; never send the stored contact or repair partial aliases. Only after text acceptance, address the observer and verify the speech model and PCM staging digests, then exercise the three journeys. Visual population requires a real handler. No paraphrase was present or run. This guest establishes neither Android 10+ foreground-service behavior nor native ARM64 device behavior.
+
+**Retirement.** Guest radio and package-verifier values matched their original readbacks. At 12:54:19 UTC the player and VM were stopped, the guest registration, configuration and storage were removed, and the private server was closed. The final inventory confirmed exit of player 21032, VM 104196, NAT 12548 and private ADB 101608. Protected indexes 0 and 1 matched their initial state; shared ADB 5037 retained PID 16016. See `retirement.json`, `claim-removed.json` and `wrap-inventory.json`. Historical indexes and serials are not allocations.
 
 ## Try it
 
