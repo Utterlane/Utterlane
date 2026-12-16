@@ -1,10 +1,30 @@
 # Floating microphone Assistant spike
 
+## Main integration and verification (2026-12-16)
+
+Merge `e6af6105048a76b7863d013a0675e83dc170c1e0` joins prototype `a4a558414cd23795f482e95f7542b8cd267f59e6` and fetched `origin/main` `90cdb6ebca20b7dafe293cafc35fe5f37171b7d0` in that order. Both are verified ancestors. This is a debug prototype on 2.8.0 (244). **The integrated APKs were built and inspected, not run on a device.** The [dialer and privacy results](#populated-dialer-and-return-2026-12-15) below apply to the earlier 2.7.0 (242) binaries.
+
+Four conflicts were resolved from main. `app/build.gradle.kts` keeps main's version and Whistle targets/notices alongside the prototype labels and hash-checked debug inputs. `CMakeLists.txt` adds the conditional ARM64 Assistant bridge alongside Whistle. `MicrophoneSession.kt` keeps main's speaker warnings and the command privacy and cancellation guards. `RecognizerManager.kt` combines the private flag with model selection, live leases and queue draining. `WhistleQueueRegressionTest.kt` passes its final callback as a trailing lambda so the new flag defaults to false; no assertion changed.
+
+From the worktree root on Windows 11 build 22631, JDK 21.0.5, with the [local inputs](#build-the-local-apk) and offline test jars already present:
+
+```powershell
+$env:JAVA_TOOL_OPTIONS = "-Drobolectric.offline=true -Drobolectric.dependency.dir=$PWD\build\assistant-test-deps"
+.\gradlew.bat :app:testDebugUnitTest --tests '*AssistantDialTest' --tests '*FloatingMicServiceTest' --tests '*FloatingControlGeometryTest' --tests '*DictationQueueHandoffTest' --tests '*KeyboardSettingsPromptTest' '-PqaApplicationIdSuffix=.assistantpoc' '-Pkotlin.compiler.execution.strategy=in-process' --offline --max-workers=2 --console=plain
+.\gradlew.bat :app:testDebugUnitTest --tests '*AssistantDialTest' --tests '*FloatingMicServiceTest' --tests '*FloatingControlGeometryTest' --tests '*DictationQueueHandoffTest' --tests '*KeyboardSettingsPromptTest' --tests '*UtterlaneAppLanguageTest' --tests '*RecognitionSessionPreparationTest' --tests '*WhistleQueueRegressionTest' assembleDebug :app:assembleDebugAndroidTest '-PqaApplicationIdSuffix=.assistantpoc' "-PassistantRuntimeDir=$PWD\qa-artifacts\assistant-poc\runtime-inputs" '-Pkotlin.compiler.execution.strategy=in-process' --offline --max-workers=2 --console=plain
+```
+
+- The original five classes now contain 80 tests. All 80 passed without the optional runtime on the resolved tree `c9bbbebdc463a16ceb5b352cefb34955a06fab3b`, identical to the merge tree. On the committed merge with the runtime, 79 passed and `missingOfflineAssetsDoNotStartAnActivity` skipped as expected. All 11 additional checks passed: **90 passed, 1 skipped**. Both runs had zero failures and errors.
+- Both APKs assembled with native builds enabled and no task exclusions. SHA-256: app `128bb1964fa309fc03f318beb1fc4d7429721abe282ea3ba3863971b73037bda`, test `115985ebc22706913c1667978292c60f4ad19508f28baf363e47f13cf19676c2`. Both v2 signatures verified. The `.assistantpoc` app contains the pinned model and bridge, all three speech libraries and Whistle notices. Its Assistant service is isolated and non-exported; neither APK requests `CALL_PHONE`.
+- Warnings: five distinct app Kotlin diagnostics (each printed twice), 170 instrumentation Kotlin diagnostics (deprecated APIs and redundant null checks), eight native dependency warnings (null dereferences, switch coverage, array condition, deprecated API, shadowing and an unused variable), and three JVM class-sharing warnings per run. No build errors.
+
+## Pre-integration device verdict
+
 **2026-12-15 verdict: the [populated dialer and post-dispatch privacy checks](#populated-dialer-and-return-2026-12-15) passed on the corrected build.** One finalized Assistant command opened the genuine dialer showing `+1 202-555-0101`. No call or replay was observed. The original editor regained focus and the command stayed out of the monitored text destinations. [Active Cancel, refusal, both Transcribe insertions, dismissal and reopening](#results-on-the-corrected-build) also passed. This is a branch-only prototype verified with synthetic audio on API 28 under ARM64 translation. The receiving app's failed suggestion lookup and the zero measured transmit delta were observed on separate runs.
 
-**Current local APK:** `qa-artifacts/assistant-poc/aa71fc9f56f9925e43651b7cf3262c8988cf7aa62e6a06f2a909cadbc84935d5/Utterlane-assistant-poc.apk` in the prototype worktree. The directory name is its SHA-256. Use this build for the cancellation fix. [Setup](#try-it) · [Verification results](#results-on-the-corrected-build).
+**Device-tested local APK:** `qa-artifacts/assistant-poc/aa71fc9f56f9925e43651b7cf3262c8988cf7aa62e6a06f2a909cadbc84935d5/Utterlane-assistant-poc.apk` in the prototype worktree. The directory name is its SHA-256. [Setup](#try-it) · [Verification results](#results-on-the-corrected-build).
 
-This is a local debug prototype. It starts at the explicitly designated default-tracking commit `16910cbf31dd69000f83b87bf24e4f1058ce1c24` (version 2.7.0, code 242). The live default branch was one commit ahead at `22918bfaf30c96e6955a3af08e8808f166f50e17`. The public delta updates links, documentation, About/Settings links and matching tests, and version metadata to 2.7.1/243; it does not change the floating microphone, capture, queue, native pins, or debug application-ID mechanism. The spike does not pull or incorporate that delta.
+The device-tested prototype started at `16910cbf31dd69000f83b87bf24e4f1058ce1c24` (version 2.7.0, code 242). The live default branch was then one commit ahead at `22918bfaf30c96e6955a3af08e8808f166f50e17` (2.7.1/243). That link and metadata update is included in the later merge above.
 
 ## Earlier model-enabled local build
 
