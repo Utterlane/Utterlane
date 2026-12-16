@@ -98,7 +98,7 @@ Signed CI publishing is opt-in. Create the Actions environment named **release**
 
 The numbered signed-release steps below apply once this opt-in is enabled.
 
-1. In `lrq3000/Utterlane`, create an Actions environment named **release**.
+1. In `Utterlane/Utterlane`, create an Actions environment named **release**.
 2. Add these environment secrets:
    - `UTTERLANE_KEYSTORE_BASE64`: the keystore encoded as one Base64 string.
    - `UTTERLANE_STORE_PASSWORD`.
@@ -139,18 +139,16 @@ if only some are supplied, Gradle fails with an explanatory error.
 
 ## F-Droid submission
 
-**Toolchain migration constraint:** The historical 2.0.0 metadata template still
-installs SDK platforms 35/36 and Build Tools 35.0.0, and its sherpa build invokes
-external `gradle`. It is not ready for this toolchain: a maintainer-approved recipe
-update must install `platforms;android-37.0` and `build-tools;36.0.0`, and the build
-environment must supply Gradle 9.4.1 for both the app and sherpa helper. The template
-and generator also retain their 2.0.0 / 11 release guard. No fdroiddata checkout is
-included; the recipe's build commands are preserved under the project's metadata
-policy. A supported Linux `fdroid build` remains required after those constraints
-are resolved; local Gradle verification does not establish F-Droid compatibility.
+**Toolchain status:** The recipe now targets Android SDK platform 37
+(`platforms;android-37.0`), Build Tools 36.0.0 and NDK 28.2.13676358, and needs a
+build environment that supplies Gradle 9.4.1 for both the app wrapper and the
+sherpa helper. The template and generator carry the 2.8.0 / 244 release guard.
+No fdroiddata checkout is included; the recipe's build commands are preserved under
+the project's metadata policy. A supported Linux `fdroid build` remains required
+for this recipe; local Gradle verification does not establish F-Droid compatibility.
 
-1. Publish the reviewed source and `v2.0.0` tag. Resolve its **full 40-character
-   commit hash**, e.g. `git rev-parse v2.0.0^{commit}`.
+1. Publish the reviewed source and `v2.8.0` tag. Resolve its **full 40-character
+   commit hash**, e.g. `git rev-parse v2.8.0^{commit}`.
 2. Fork [fdroiddata](https://gitlab.com/fdroid/fdroiddata) on GitLab. Create a
    packaging branch in a fresh checkout of your fork, following that project's
    contributor guidance.
@@ -161,7 +159,7 @@ are resolved; local Gradle verification does not establish F-Droid compatibility
    ```
 
    Replace `FULL_RELEASE_SHA` with the actual SHA. The generator checks that its
-   source contains version 2.0.0 / 11, and refuses to overwrite an existing recipe.
+   source contains version 2.8.0 / 244, and refuses to overwrite an existing recipe.
    The `.yml.in` is a template, **not** a file to submit with its token intact.
 4. In a supported Linux F-Droid build environment, run from **fdroiddata**:
 
@@ -213,7 +211,7 @@ be submitted. Run `fdroid lint io.github.lrq3000.utterlane` from that staging pa
    Category suggestion: **Tools** or **Productivity**, whichever best matches
    your final listing. Contact: **LRQ3000@GMAIL.COM**.
 4. Provide a public privacy-policy URL. The current in-app link is
-   `https://github.com/lrq3000/Utterlane/blob/main/PRIVACY_POLICY.md`.
+   `https://github.com/Utterlane/Utterlane/blob/main/PRIVACY_POLICY.md`.
    Confirm it opens without authentication after the policy changes are published.
 5. Complete **App content**: no ads; no login needed; target audience and content
    rating according to your actual intended users; Data safety; Accessibility API;

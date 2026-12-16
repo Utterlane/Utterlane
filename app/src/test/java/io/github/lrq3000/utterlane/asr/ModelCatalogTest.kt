@@ -10,7 +10,7 @@ class ModelCatalogTest {
         assertEquals(ModelBackend.CRISP, ModelCatalog.DEFAULT.backend)
         assertEquals(ModelCatalog.DEFAULT, ModelCatalog.find(null))
         assertEquals(ModelCatalog.DEFAULT, ModelCatalog.find("unknown"))
-        assertEquals(7, ModelCatalog.models.size)
+        assertEquals(8, ModelCatalog.models.size)
     }
     @Test fun explicitSelectionsStillResolveToTheirOwnModels() {
         for (model in ModelCatalog.models) {
@@ -75,5 +75,24 @@ class ModelCatalogTest {
             assertFalse(ArtifactVerifier.valid(file, good.copy(bytes = 4)))
             assertFalse(ArtifactVerifier.valid(file, good.copy(sha256 = "0".repeat(64))))
         } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun whistleRoutesOnlyThroughItsPinnedNativeModelAndRejectsSameSizeWrongData() {
+        val whistle = requireNotNull(ModelCatalog.findOrNull("whistle")) { "No opt-in Whistle model is registered" }
+        assertEquals("WHISTLE", whistle.backend.name)
+        assertTrue(whistle.usesOwnedAudio)
+        assertFalse(whistle.supportsAutomaticSpeakerAlignment)
+        assertEquals("models/whistle", whistle.relativeDirectory)
+        assertEquals("whistle.cact", whistle.primaryFile)
+        assertSame(ModelCatalog.ULTRA_Q8, ModelCatalog.find(null))
+        val artifact = whistle.artifacts.single()
+        assertEquals(16919407L, artifact.bytes)
+        assertEquals("b6e02f048568ac5d01a2042556c658061e699acbc0aa2a1439f52f3d461dffeb", artifact.sha256)
+        assertTrue(artifact.url.endsWith("/88cb00eeb8928ddbcd410b491584f938ba030b07/whistle.cact"))
+        val file = java.nio.file.Files.createTempFile("whistle-wrong-content", ".cact").toFile()
+        try {
+            java.io.RandomAccessFile(file, "rw").use { it.setLength(16919407L) }
+            assertFalse(ArtifactVerifier.valid(file, artifact))
+        } finally { file.delete() }
     }
 }

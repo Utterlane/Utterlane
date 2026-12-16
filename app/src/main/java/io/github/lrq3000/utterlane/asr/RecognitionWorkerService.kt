@@ -4,6 +4,7 @@ import android.app.Service
 import android.content.Intent
 import android.os.*
 import android.util.Log
+import io.github.lrq3000.utterlane.R
 import io.github.lrq3000.utterlane.settings.RuntimeOptions
 import java.io.File
 import java.nio.ByteBuffer
@@ -97,20 +98,26 @@ class RecognitionWorkerService : Service() {
             } else CrispParakeetBackend(File(directory, "model.gguf").absolutePath, threads)
             ModelBackend.TRANSCRIBE_CPP -> TranscribeCppBackend(File(directory, "model.gguf").absolutePath, threads)
             ModelBackend.SHERPA -> ParakeetRecognizer(this, directory.absolutePath, threads).also { check(it.isReady()) { "ONNX initialization failed" } }
+            ModelBackend.WHISTLE -> WhistleBackend(File(directory, model.primaryFile).absolutePath, getString(R.string.whistle_incomplete))
         }
         try {
             candidate.configure(options)
             activeProgress?.completeStage("model_load_complete")
-            // mmap makes GGUF open very fast. Actually run both encoder and
-            // decoder before announcing readiness; zero transcript is valid here.
-            val result = transcribe(candidate, ShortArray(16000), "warmup")
-            check(result.tokens.size == result.timestamps.size) { "Invalid native warm-up result" }
+            if (candidate is WhistleBackend) {
+                activeProgress?.stage("warmup")
+                candidate.prepare()
+                activeProgress?.completeStage("warmup_complete")
+            } else {
+                // mmap makes GGUF open very fast. Run both native stages before announcing readiness.
+                val result = transcribe(candidate, ShortArray(16000), "warmup")
+                check(result.tokens.size == result.timestamps.size) { "Invalid native warm-up result" }
+            }
             // DWP retains this wrapper for the session, but it reads the current
             // request on every call, so its first request's reporter cannot leak.
             backend = object : RecognitionBackend by candidate {
                 override fun transcribeWindow(samples: ShortArray) = transcribe(candidate, samples, "asr")
             }
-            textOnly = model.isCustom
+            textOnly = model.usesOwnedAudio
         } catch (failure: Throwable) { candidate.close(); throw failure }
         val elapsed = SystemClock.elapsedRealtime() - started
         Log.i("RecognitionWorker", "Validated ${model.id} in ${elapsed}ms, pid=${Process.myPid()}")

@@ -1,7 +1,7 @@
 # Utterlane - Project Context
 
 Maintainer: Stephen Karl Larroque <LRQ3000@GMAIL.COM>.
-Project: https://github.com/lrq3000/Utterlane.
+Project: https://github.com/Utterlane/Utterlane.
 This independently maintained fork has a separate Android application identity.
 See README.md for lineage and CONTRIBUTING.md for human sanity checking of AI
 contributions. Original/derived artwork is documented in docs/design/.
@@ -153,6 +153,7 @@ When bumping a version, update all of these:
 
 **Git commits:**
 - Never include `Co-Authored-By` in commit messages
+- Merge commits: the second line must reference what the merge integrates, for example `Merges PR #5, closes #12`. List every pull request merged and every issue addressed.
 
 ## Architecture
 

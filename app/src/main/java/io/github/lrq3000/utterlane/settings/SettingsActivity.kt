@@ -587,6 +587,7 @@ private fun SettingsScreen(
                 Text(
                     text = when {
                         selectedModel.id == "parakeet-v3" -> stringResource(R.string.model_attribution)
+                        selectedModel.id == "whistle" -> stringResource(R.string.model_whistle_attribution)
                         selectedModel.backend == io.github.lrq3000.utterlane.asr.ModelBackend.TRANSCRIBE_CPP -> stringResource(R.string.model_ternary_attribution)
                         else -> stringResource(R.string.model_moondream_attribution)
                     },
@@ -596,7 +597,13 @@ private fun SettingsScreen(
                         .padding(horizontal = 16.dp)
                         .clickable {
                             try {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(if (selectedModel.id == "parakeet-v3") "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3" else "https://huggingface.co/moondream/parakeet-" + if (selectedModel.id.contains("ultra")) "ultra" else "redux")))
+                                val modelUrl = when {
+                                    selectedModel.id == "parakeet-v3" -> "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"
+                                    selectedModel.id == "whistle" -> selectedModel.artifacts.single().url.substringBefore("/resolve/")
+                                    selectedModel.id.contains("ultra") -> "https://huggingface.co/moondream/parakeet-ultra"
+                                    else -> "https://huggingface.co/moondream/parakeet-redux"
+                                }
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(modelUrl)))
                             } catch (_: ActivityNotFoundException) {
                                 Toast.makeText(context, context.getString(R.string.error_no_browser), Toast.LENGTH_SHORT).show()
                             }
@@ -950,7 +957,7 @@ private fun SettingsScreen(
                 modifier = Modifier.clickable {
                     try {
                         context.startActivity(Intent(Intent.ACTION_VIEW,
-                            Uri.parse("https://github.com/lrq3000/Utterlane/blob/main/PRIVACY_POLICY.md")))
+                            Uri.parse("https://github.com/Utterlane/Utterlane/blob/main/PRIVACY_POLICY.md")))
                     } catch (_: ActivityNotFoundException) {
                         Toast.makeText(context, R.string.error_no_browser, Toast.LENGTH_LONG).show()
                     }

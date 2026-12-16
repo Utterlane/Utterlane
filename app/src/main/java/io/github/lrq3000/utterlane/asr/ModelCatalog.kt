@@ -1,6 +1,6 @@
 package io.github.lrq3000.utterlane.asr
 
-enum class ModelBackend { SHERPA, CRISP, TRANSCRIBE_CPP }
+enum class ModelBackend { SHERPA, CRISP, TRANSCRIBE_CPP, WHISTLE }
 data class ModelArtifact(val url: String, val localName: String, val bytes: Long, val sha256: String?)
 /**
  * One installable model variant. [license] is stored with the entry rather than
@@ -9,6 +9,8 @@ data class ModelArtifact(val url: String, val localName: String, val bytes: Long
  */
 data class ModelDefinition(val id: String, val name: String, val backend: ModelBackend, val artifacts: List<ModelArtifact>, val primaryFile: String = "model.gguf", val codecFile: String? = null, val license: String = "") {
     val isCustom: Boolean get() = id.startsWith("custom-")
+    val usesOwnedAudio: Boolean get() = isCustom || backend == ModelBackend.WHISTLE
+    val supportsAutomaticSpeakerAlignment: Boolean get() = backend != ModelBackend.WHISTLE
     val downloadBytes: Long get() = artifacts.sumOf { it.bytes }
     /** Upstream file name, used by folder imports and to show provenance. */
     val remoteFileName: String get() = artifacts.firstOrNull()?.url?.substringAfterLast('/')?.substringBefore('?').orEmpty()
@@ -53,11 +55,17 @@ object ModelCatalog {
             "74f43ba852479e86e29df92cdbc89aa8215c7e8070f711be424ff466415b6184"
         )), license = PARAKEET_LICENSE
     )
+    val WHISTLE = ModelDefinition("whistle", "Whistle · CPU", ModelBackend.WHISTLE, listOf(
+        ModelArtifact(
+            "https://huggingface.co/Cactus-Compute/whistle/resolve/88cb00eeb8928ddbcd410b491584f938ba030b07/whistle.cact",
+            "whistle.cact", 16919407, "b6e02f048568ac5d01a2042556c658061e699acbc0aa2a1439f52f3d461dffeb"
+        )
+    ), primaryFile = "whistle.cact", license = "Apache-2.0")
     val models = listOf(PARAKEET_V3, DEFAULT, REDUX_Q2,
         gguf("redux", "q8_0", 674342400, "606135796d55fd64b5baeb21966b3fcb469b61e6950ba2e0f9269c49cc734ff2"),
         gguf("ultra", "q4_k", 402226496, "09bb4a91da4c14f158ad01829b9bb3d81eedc85156d884e9a9c483dfe09238c6"),
         gguf("redux", "q4_k", 402226496, "c07c7a0c76aa573334df88afc3a0c3bed45f90a35f09c22979e811078be30e6d"),
-        REDUX_TERNARY)
+        REDUX_TERNARY, WHISTLE)
     private val byId = models.associateBy { it.id }
     fun find(id: String?): ModelDefinition = byId[id] ?: DEFAULT
 

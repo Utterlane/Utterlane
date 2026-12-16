@@ -57,6 +57,10 @@ val copyCrispNotices = tasks.register<CopyCrispNotices>("copyCrispNotices") {
         include("LICENSE", "THIRD_PARTY_NOTICES.txt")
         into("crispasr")
     }
+    from("src/main/cpp/whistle/engine") {
+        include("LICENSE", "NOTICE")
+        into("native-licenses/whistle")
+    }
     into(outputDirectory)
     doFirst { check(source.resolve("THIRD_PARTY_NOTICES.txt").isFile) { "Run python tools/prepare_native.py first" } }
 }
@@ -85,8 +89,8 @@ android {
         applicationId = "io.github.lrq3000.utterlane"
         minSdk = 26
         targetSdk = 36
-        versionCode = 242
-        versionName = "2.7.0"
+        versionCode = 244
+        versionName = "2.8.0"
         manifestPlaceholders["appDisplayLabel"] = "@string/app_name"
         manifestPlaceholders["accessibilityDisplayLabel"] = "@string/accessibility_service_label"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -97,7 +101,10 @@ android {
             abiFilters += "arm64-v8a"
         }
         externalNativeBuild {
-            cmake { targets += "utterlane_crisp"; arguments += "-DANDROID_STL=c++_static" }
+            cmake {
+                targets += listOf("utterlane_crisp", "utterlane_whistle")
+                arguments += "-DANDROID_STL=c++_static"
+            }
         }
     }
 
