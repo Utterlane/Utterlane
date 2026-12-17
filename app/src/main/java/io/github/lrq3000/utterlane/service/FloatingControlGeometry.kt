@@ -35,4 +35,33 @@ internal class FloatingControlGeometry(
         return Triple(left + (width - left - right - diameter).coerceAtLeast(0) / 2,
             (height - bottom - diameter - margin).coerceAtLeast(top), diameter)
     }
+
+    data class ModeTarget(val x: Int, val y: Int, val radius: Int) {
+        fun contains(px: Float, py: Float): Boolean =
+            (px - x) * (px - x) + (py - y) * (py - y) <= radius * radius
+    }
+
+    /** Fan in toward available space and shift the pair together, so targets never overlap. */
+    fun modeTargets(x: Int, y: Int, micRadius: Int, density: Float): List<ModeTarget> {
+        val radius = (23 * density).roundToInt().coerceAtLeast(1)
+        val gap = (8 * density).roundToInt().coerceAtLeast(1)
+        val spread = radius + gap / 2
+        val distance = micRadius + radius + gap
+        val safeRight = width - right
+        val safeBottom = height - bottom
+        val rooms = listOf(y - top, safeBottom - y, x - left, safeRight - x)
+        for (direction in rooms.indices.sortedByDescending(rooms::get)) {
+            if (rooms[direction] < distance + radius) continue
+            val vertical = direction < 2
+            val lower = (if (vertical) left else top) + radius + spread
+            val upper = (if (vertical) safeRight else safeBottom) - radius - spread
+            if (upper < lower) continue
+            val middle = (if (vertical) x else y).coerceIn(lower, upper)
+            val fixed = (if (vertical) y else x) + if (direction % 2 == 0) -distance else distance
+            return listOf(-spread, spread).map {
+                if (vertical) ModeTarget(middle + it, fixed, radius) else ModeTarget(fixed, middle + it, radius)
+            }
+        }
+        return emptyList()
+    }
 }

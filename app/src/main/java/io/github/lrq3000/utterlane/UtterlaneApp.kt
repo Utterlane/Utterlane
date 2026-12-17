@@ -4,11 +4,13 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
+import android.os.Process
 import android.util.Log
 import io.github.lrq3000.utterlane.asr.DictionaryManager
 import io.github.lrq3000.utterlane.asr.ModelManager
 import io.github.lrq3000.utterlane.asr.RecognizerManager
 import io.github.lrq3000.utterlane.notification.ServiceAlertNotification
+import io.github.lrq3000.utterlane.settings.AppLanguage
 import io.github.lrq3000.utterlane.settings.SettingsRepository
 import io.github.lrq3000.utterlane.transcribe.TranscribeManager
 import kotlinx.coroutines.CoroutineScope
@@ -27,12 +29,17 @@ import io.github.lrq3000.utterlane.asr.ModelIdleTimeout
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 class UtterlaneApp : Application() {
+    private var isolatedWorker = false
+
     override fun attachBaseContext(base: android.content.Context) {
-        super.attachBaseContext(io.github.lrq3000.utterlane.settings.AppLanguage.wrap(base))
+        // Attachment precedes onCreate. The isolated model UID cannot read UI preferences, even during a later configuration change.
+        isolatedWorker = if (Build.VERSION.SDK_INT >= 28) Process.isIsolated() else Process.myUid() != base.applicationInfo.uid
+        super.attachBaseContext(if (isolatedWorker) base else AppLanguage.wrap(base))
     }
+
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
-        io.github.lrq3000.utterlane.settings.AppLanguage.refresh(this)
+        if (!isolatedWorker) AppLanguage.refresh(this)
     }
 
     var microphoneSessions = MicrophoneSessionFactory()
@@ -104,6 +111,7 @@ class UtterlaneApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        if (isolatedWorker) return
         // The private recognition worker owns only model inference. Initializing
         // DataStore, auto-load or monitor services there would duplicate the app
         // lifecycle and could recursively start a second model.
@@ -187,6 +195,8 @@ class UtterlaneApp : Application() {
 
     fun cleanupCacheArtifacts() {
         io.github.lrq3000.utterlane.asr.TranscriptStore.prune(File(cacheDir, "transcripts"), 7 * 86400000L)
+        // A prior process's private command scratch is never a recovery input; reclaim it with the other cache artifacts.
+        io.github.lrq3000.utterlane.asr.TranscriptStore.prune(File(cacheDir, "assistant-working-text"), 15 * 60_000L)
         // An ordinary keyboard take may have been interrupted before opting into the queue. Do not expire any registered result here.
         transcriptionQueue.pruneUnclaimedText(7 * 86400000L)
         CacheArtifacts.prune(File(cacheDir, "transcripts/exports"), 86400000L)

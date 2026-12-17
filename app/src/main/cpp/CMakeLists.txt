@@ -65,3 +65,11 @@ set_target_properties(utterlane_whistle PROPERTIES C_STANDARD 99 C_STANDARD_REQU
 target_include_directories(utterlane_whistle PRIVATE whistle/engine/include)
 target_compile_options(utterlane_whistle PRIVATE -O3 -fvisibility=hidden)
 target_link_libraries(utterlane_whistle PRIVATE m)
+
+if(DEFINED UTTERLANE_ASSISTANT_RUNTIME_DIR AND ANDROID_ABI STREQUAL "arm64-v8a")
+    add_library(utterlane_assistant SHARED assistant_jni.cpp)
+    target_include_directories(utterlane_assistant PRIVATE "${UTTERLANE_ASSISTANT_RUNTIME_DIR}")
+    target_compile_options(utterlane_assistant PRIVATE -O2 -fvisibility=hidden)
+    target_link_options(utterlane_assistant PRIVATE "-Wl,--exclude-libs,ALL")
+    target_link_libraries(utterlane_assistant PRIVATE "${UTTERLANE_ASSISTANT_RUNTIME_DIR}/libcactus.a" log android dl m atomic)
+endif()

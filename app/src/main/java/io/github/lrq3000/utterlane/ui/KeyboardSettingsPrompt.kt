@@ -15,7 +15,8 @@ import io.github.lrq3000.utterlane.ui.theme.BrandPalette
 import io.github.lrq3000.utterlane.ui.theme.NativeBrandStyle
 
 /** Inline confirmation never moves focus to a second window or changes capture on the first tap. */
-internal class KeyboardSettingsPrompt(context: Context, private val confirm: (CapturePhase) -> Unit) : LinearLayout(context) {
+internal class KeyboardSettingsPrompt(context: Context, private val confirm: (CapturePhase) -> Unit,
+    private val privateCommand: Boolean = false) : LinearLayout(context) {
     private var phase: CapturePhase? = null
     private var showing: CapturePhase? = null
     val gear = ImageButton(context).apply {
@@ -72,9 +73,22 @@ internal class KeyboardSettingsPrompt(context: Context, private val confirm: (Ca
     private fun show(phase: CapturePhase) {
         showing = phase
         val recording = phase == CapturePhase.CAPTURING
-        warning.setText(if (recording) R.string.dictation_settings_discard_warning else R.string.dictation_settings_background_warning)
-        back.setText(if (recording) R.string.dictation_settings_keep_recording else R.string.dictation_settings_back)
-        proceed.setText(if (recording) R.string.dictation_settings_discard else R.string.dictation_settings_background)
+        warning.setText(when {
+            recording && privateCommand -> R.string.assistant_settings_discard_warning
+            recording -> R.string.dictation_settings_discard_warning
+            privateCommand -> R.string.assistant_settings_processing_warning
+            else -> R.string.dictation_settings_background_warning
+        })
+        back.setText(when {
+            recording -> R.string.dictation_settings_keep_recording
+            privateCommand -> R.string.assistant_settings_back
+            else -> R.string.dictation_settings_back
+        })
+        proceed.setText(when {
+            recording -> R.string.dictation_settings_discard
+            privateCommand -> R.string.assistant_settings_cancel_command
+            else -> R.string.dictation_settings_background
+        })
         visibility = View.VISIBLE
     }
 

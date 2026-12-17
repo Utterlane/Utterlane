@@ -10,9 +10,9 @@ class MicrophoneSessionFactory(private val capture: () -> AudioCapture = { Audio
         onComplete: (TranscriptStore?, SessionFailure?) -> Unit,
         onCaptureEnded: () -> Unit = {}, onWarning: (String) -> Unit = {}, onReady: () -> Unit = {},
         onSessionClosed: () -> Unit = {}, keepResultAudio: Boolean = false,
-        openRecoveryOnFailure: Boolean = true): MicrophoneSession =
+        openRecoveryOnFailure: Boolean = true, privateCommand: Boolean = false): MicrophoneSession =
         MicrophoneSession(context, scope, onText, { store, failure ->
             try { onComplete(store, failure) }
             finally { if (openRecoveryOnFailure) failure?.recoveryId?.let { io.github.lrq3000.utterlane.history.RecordingRecovery.open(context, it) } }
-        }, onCaptureEnded, onWarning, onReady, capture(), onSessionClosed, keepResultAudio, openRecoveryOnFailure)
+        }, onCaptureEnded, onWarning, onReady, capture(), onSessionClosed, keepResultAudio, openRecoveryOnFailure, privateCommand)
 }

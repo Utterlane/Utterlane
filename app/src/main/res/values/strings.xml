@@ -607,4 +607,21 @@
     <string name="hub_preview_license">License: %1$s</string>
     <string name="hub_preview_license_missing">License not stated by the repository</string>
     <string name="hub_user_section">User-added models</string>
+    <string name="floating_mode_transcribe">Transcribe</string>
+    <string name="floating_mode_assistant">Assistant</string>
+    <string name="assistant_settings">Assistant call alias</string>
+    <string name="assistant_settings_description">Use an alias such as “my wife” and a phone number including its area code or country code. The number stays on this device. Assistant only opens the dialer.</string>
+    <string name="assistant_alias_label">Spoken alias</string>
+    <string name="assistant_number_label">Phone number</string>
+    <string name="assistant_save_alias">Save alias</string>
+    <string name="assistant_remove_alias">Remove alias</string>
+    <string name="assistant_alias_invalid">Enter a short spoken alias and a valid phone number.</string>
+    <string name="assistant_alias_save_failed">Could not save your Assistant call alias.</string>
+    <string name="assistant_alias_missing">No Assistant call alias is set. Add one under Settings → Voice input → Floating mic.</string>
+    <string name="assistant_alias_changed">The Assistant alias changed. Start a new command.</string>
+    <string name="assistant_processing">Checking the command on this device…</string>
+    <string name="assistant_model_missing">The offline Assistant model is missing from this build. You can switch the floating mic to Transcribe.</string>
+    <string name="assistant_runtime_failed">The offline Assistant could not process this command. No dialer was opened.</string>
+    <string name="assistant_unsupported">No dialer was opened. Say “call” followed by your configured alias.</string>
+    <string name="assistant_dialer_missing">No compatible dialer could be opened.</string>
 </resources>
