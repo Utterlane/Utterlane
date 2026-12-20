@@ -20,8 +20,8 @@ internal data class DiagnosticEnvironment(
         // No runtime version IPC exists. These are the reproducible source pins, not
         // a claim that the worker has successfully loaded/probed a particular library.
         "native_version_source" to "build_pins_not_runtime_probe",
-        "crispasr_revision" to "38c32262b68f17d1cc5da18b86c0f1f89685f62d",
-        "ggml_revision" to "7c0a9284329b168cf29642b5c6b4b47abf6094b2",
+        "crispasr_revision" to "c6f65f1146d8f15b048b9ad1db02d5889ce4f7f9",
+        "ggml_revision" to "b2c04a757044b418009c9ec7b36485429f0b714e",
         "transcribe_revision" to "ba949120d60f29daaaa13eec65b9c28c2c2112a6",
         "sherpa_version" to "1.12.23"
     )

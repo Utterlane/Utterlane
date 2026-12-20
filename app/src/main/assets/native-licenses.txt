@@ -1,6 +1,6 @@
 CrispASR (generic speech runtime, streaming diarization and shared primitives)
 https://github.com/CrispStrobe/CrispASR
-Revision: 38c32262b68f17d1cc5da18b86c0f1f89685f62d
+Revision: c6f65f1146d8f15b048b9ad1db02d5889ce4f7f9
 Complete upstream notices are packaged in assets/crispasr/THIRD_PARTY_NOTICES.txt.
 
 MIT License
@@ -28,7 +28,7 @@ SOFTWARE.
 
 ggml (CrispStrobe fork)
 https://github.com/CrispStrobe/ggml
-Revision: 2f5a80d258c46e6ac8eee95f1328c0f58376d7ee
+Revision: b2c04a757044b418009c9ec7b36485429f0b714e
 
 MIT License
 
@@ -105,3 +105,12 @@ Source: Moondream Parakeet Redux, derived from NVIDIA Parakeet v3.
 https://huggingface.co/moondream/parakeet-redux/tree/2bf128600aac4b16946f7ed8372e56117fe5e23b
 CC-BY-4.0: https://creativecommons.org/licenses/by/4.0/
 Converted by the CrispASR project with its PR 624 converter; ternary encoder codes and FP16 scales were repacked into standard ggml Q2_0 blocks.
+
+Cohere Transcribe 2 and Cohere Transcribe 2 Nano models (downloaded separately):
+https://huggingface.co/CohereLabs/cohere-transcribe-2.0
+https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano
+GGUF conversions: https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF
+(Revision 22225efed010d41d55c7b6e188111088fab07be4) and
+https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF
+(Revision e6ea048e799a67d0d41085ccb48d72f34a6aaecb)
+Apache-2.0: https://www.apache.org/licenses/LICENSE-2.0

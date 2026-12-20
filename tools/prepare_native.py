@@ -8,7 +8,7 @@ import pathlib
 import subprocess
 from native_stream_options import adapt_header, adapt_source
 
-# PR 624's standard Q2_0 conversion and pinned Redux default, followed by its ggml and c2pa-audio gitlinks.
+# CrispASR with PR 624's Q2_0 Redux support plus Cohere Transcribe 2 (cohere_v2), followed by its ggml and c2pa-audio gitlinks.
 CRISP_PINS = pathlib.Path(__file__).with_name("crispasr-revisions.txt")
 CRISP_REVISION, GGML_REVISION, C2PA_AUDIO_REVISION = CRISP_PINS.read_text(encoding="ascii").splitlines()
 TRANSCRIBE_REVISION = "ba949120d60f29daaaa13eec65b9c28c2c2112a6"
@@ -24,7 +24,7 @@ class NativeSources:
     def adaptations(self, failure_state=True):
         cmake = self.git("show", "HEAD:src/CMakeLists.txt")
         cache = self.git("show", "HEAD:src/crispasr_cache.cpp")
-        entry = "static bool fetch_download(const std::string& url, const std::string& dest, bool quiet) {"
+        entry = "static bool fetch_download(const std::string& requested_url, const std::string& dest, bool quiet) {"
         if cache.count(entry) != 1:
             raise RuntimeError("Pinned native download entry point changed; review the Android offline adaptation")
         return {
