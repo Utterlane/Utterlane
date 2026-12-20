@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## [2.9.1] - 2026-12-20
+
+### Added
+- Public narrated-blog accuracy benchmark corpus in `benchmarks/port19_blog/`: four CC BY-SA 4.0 audio/reference transcript pairs from Port19, the original failing Utterlane v2.5.2 phone transcript from issue #4, a provenance manifest, validator, and CI checks.
+
 ## [2.9.0] - 2026-12-20
 
 ### Added
