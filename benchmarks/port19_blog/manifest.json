@@ -1,0 +1,181 @@
+{
+  "schema": 1,
+  "name": "port19-narrated-blog",
+  "description": "Audio and reference transcripts from Port19's narrated blog posts, plus the original failing phone transcript from Utterlane issue #4.",
+  "license": {
+    "spdx": "CC-BY-SA-4.0",
+    "name": "Creative Commons Attribution-ShareAlike 4.0 International",
+    "url": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "file": "LICENSE-CC-BY-SA-4.0.txt",
+    "sha256": "bae5ccc863235f984a52c07d011e48a86c0c12f923be2dedd8624c7abdc22c6c"
+  },
+  "attribution": {
+    "author": "Port19",
+    "site": "https://port19.xyz",
+    "source_repository": "https://github.com/port19x/port19.xyz",
+    "source_commit": "ea0f06abd868696dd5500551f93a962bc31ad1df",
+    "license_offer": "https://github.com/Utterlane/Utterlane/issues/4#issuecomment-7872306657",
+    "offered_on": "2026-12-19",
+    "retrieved_on": "2026-12-20",
+    "changes": "Audio files are byte-for-byte copies of content/tech/*/narrated.mp3 at source_commit. Reference transcripts convert the pinned post Markdown to plain text and add the spoken title/header lines audible in the recordings. The failing phone transcript is copied verbatim from issue #4. See README.md."
+  },
+  "posts": [
+    {
+      "id": "8bitdo-pro3",
+      "title": "8BitDo Pro 3 Controller Review",
+      "published": "2026-08-22",
+      "url": "https://port19.xyz/tech/8bitdo-pro3/",
+      "language": "en",
+      "source": {
+        "markdown_path": "content/tech/8bitdo-pro3/index.md",
+        "markdown_url": "https://raw.githubusercontent.com/port19x/port19.xyz/ea0f06abd868696dd5500551f93a962bc31ad1df/content/tech/8bitdo-pro3/index.md",
+        "markdown_sha256": "270282aa6aed4e6506ecec73ecb86b6571d2582d2b1ab0551897ec8e92ccaecb",
+        "audio_path": "content/tech/8bitdo-pro3/narrated.mp3",
+        "audio_url": "https://raw.githubusercontent.com/port19x/port19.xyz/ea0f06abd868696dd5500551f93a962bc31ad1df/content/tech/8bitdo-pro3/narrated.mp3"
+      },
+      "audio": {
+        "path": "posts/8bitdo-pro3/audio.mp3",
+        "format": "mp3",
+        "bytes": 466784,
+        "sha256": "dc0d32aa7dffe25a6402b0ff431fc8bcb749fd859ca1409917cf11116b92ab46",
+        "duration_seconds": 155.42,
+        "sample_rate_hz": 16000,
+        "channels": 1
+      },
+      "transcript": {
+        "path": "posts/8bitdo-pro3/transcript.txt",
+        "kind": "reference",
+        "language": "en",
+        "bytes": 1865,
+        "sha256": "49af1f01bf30e4feea0bb585ef7f66fe62d5f61db34988a87cc3a6c9b6f470c0",
+        "narration_header": [
+          "8BitDo Pro 3 Controller Review.",
+          "First published 2026, August 22nd. Written and narrated by Port19."
+        ],
+        "notes": "Spoken title and publication credit transcribed from the audio; body normalized from the pinned Markdown. Figure captions, images and HTML are omitted because they are not narrated."
+      },
+      "additional_transcripts": []
+    },
+    {
+      "id": "defender-dominance-ani-cli-2027",
+      "title": "Defender Dominance and ani-cli in 2027",
+      "published": "2026-12-12",
+      "url": "https://port19.xyz/tech/defender-dominance-ani-cli-2027/",
+      "language": "en",
+      "source": {
+        "markdown_path": "content/tech/defender-dominance-ani-cli-2027/index.md",
+        "markdown_url": "https://raw.githubusercontent.com/port19x/port19.xyz/ea0f06abd868696dd5500551f93a962bc31ad1df/content/tech/defender-dominance-ani-cli-2027/index.md",
+        "markdown_sha256": "a3828bb97a5012fd4027f02025de6c246bd738bce3e5c635e19431086e33f550",
+        "audio_path": "content/tech/defender-dominance-ani-cli-2027/narrated.mp3",
+        "audio_url": "https://raw.githubusercontent.com/port19x/port19.xyz/ea0f06abd868696dd5500551f93a962bc31ad1df/content/tech/defender-dominance-ani-cli-2027/narrated.mp3"
+      },
+      "audio": {
+        "path": "posts/defender-dominance-ani-cli-2027/audio.mp3",
+        "format": "mp3",
+        "bytes": 5353518,
+        "sha256": "fe34c3484cf5846eddd6e1032d5507922266d58057dc422968d1b71637fc3807",
+        "duration_seconds": 669.12,
+        "sample_rate_hz": 48000,
+        "channels": 1
+      },
+      "transcript": {
+        "path": "posts/defender-dominance-ani-cli-2027/transcript.txt",
+        "kind": "reference",
+        "language": "en",
+        "bytes": 5354,
+        "sha256": "d47baf9b6e679ef2faffcefe5cce64d08f8976cc8899b0421308a16176742e86",
+        "narration_header": [
+          "Defender Dominance and ani-cli in 2027.",
+          "First published December 12, 2026. Written and narrated by Port19."
+        ],
+        "notes": "Spoken title and header verified from the audio and match the issue #4 benchmark reference; body normalized from the pinned Markdown. The original failing phone transcript is included separately and is not a reference transcript."
+      },
+      "additional_transcripts": [
+        {
+          "id": "buggy-phone-transcript",
+          "path": "posts/defender-dominance-ani-cli-2027/buggy-phone-transcript.txt",
+          "kind": "failing-output",
+          "language": "en",
+          "bytes": 5332,
+          "sha256": "152e456aa0446833dbfe576a9c8588f18e5226ae7b5d2b17dcf4224ce2861674",
+          "source": "https://github.com/Utterlane/Utterlane/issues/4",
+          "description": "Original uncorrected Utterlane phone transcript reported in issue #4; not a reference transcript.",
+          "model": "Moondream Parakeet Ultra Q8_0",
+          "app_version": "Utterlane v2.5.2",
+          "device": "Motorola Edge 50 Pro (12 GB RAM)"
+        }
+      ]
+    },
+    {
+      "id": "search-2026",
+      "title": "Review of Current Search",
+      "published": "2026-09-11",
+      "url": "https://port19.xyz/tech/search-2026/",
+      "language": "en",
+      "source": {
+        "markdown_path": "content/tech/search-2026/index.md",
+        "markdown_url": "https://raw.githubusercontent.com/port19x/port19.xyz/ea0f06abd868696dd5500551f93a962bc31ad1df/content/tech/search-2026/index.md",
+        "markdown_sha256": "ef0ba21fbe04f4302c6fa6c69ca6c369e35b686f83a8e23b95392174d6bd87f9",
+        "audio_path": "content/tech/search-2026/narrated.mp3",
+        "audio_url": "https://raw.githubusercontent.com/port19x/port19.xyz/ea0f06abd868696dd5500551f93a962bc31ad1df/content/tech/search-2026/narrated.mp3"
+      },
+      "audio": {
+        "path": "posts/search-2026/audio.mp3",
+        "format": "mp3",
+        "bytes": 3150188,
+        "sha256": "c3ae10390336f9fa5f1c40c64b83fd2cdb6049a23777d209d45e883513ba7424",
+        "duration_seconds": 262.4,
+        "sample_rate_hz": 16000,
+        "channels": 1
+      },
+      "transcript": {
+        "path": "posts/search-2026/transcript.txt",
+        "kind": "reference",
+        "language": "en",
+        "bytes": 2202,
+        "sha256": "5af67f7e8642b1b21c22c2eb6a6dab5fae1a1a67bda6382f5922ac6a5b711fbc",
+        "narration_header": [
+          "Review of Current Search.",
+          "Recorded on September 11th, 2026. Written and narrated by Port19."
+        ],
+        "notes": "Spoken title and 'Recorded on ...' header verified from the audio; body normalized from the pinned Markdown. The opening italic editorial note, figures and captions, and fenced prompt block are omitted because they are not narrated."
+      },
+      "additional_transcripts": []
+    },
+    {
+      "id": "voice-ai",
+      "title": "The Tragedy of Voice Mode",
+      "published": "2026-11-10",
+      "url": "https://port19.xyz/tech/voice-ai/",
+      "language": "en",
+      "source": {
+        "markdown_path": "content/tech/voice-ai/index.md",
+        "markdown_url": "https://raw.githubusercontent.com/port19x/port19.xyz/ea0f06abd868696dd5500551f93a962bc31ad1df/content/tech/voice-ai/index.md",
+        "markdown_sha256": "73edb7f29129205abba1f362cc43af2ec2f2fc1b29cf7a432a5a67efff174a01",
+        "audio_path": "content/tech/voice-ai/narrated.mp3",
+        "audio_url": "https://raw.githubusercontent.com/port19x/port19.xyz/ea0f06abd868696dd5500551f93a962bc31ad1df/content/tech/voice-ai/narrated.mp3"
+      },
+      "audio": {
+        "path": "posts/voice-ai/audio.mp3",
+        "format": "mp3",
+        "bytes": 1312208,
+        "sha256": "e2e38cac74bd196a1a91bf45187b290d13d892eb7aa5af20a7c0d78ae8b33e9f",
+        "duration_seconds": 437.23,
+        "sample_rate_hz": 16000,
+        "channels": 1
+      },
+      "transcript": {
+        "path": "posts/voice-ai/transcript.txt",
+        "kind": "reference",
+        "language": "en",
+        "bytes": 3844,
+        "sha256": "5b8473f0ad6b3143bf1d0d2124a9865923788986d2facaceaafe664e0e6776f2",
+        "narration_header": [
+          "The Tragedy of Voice Mode."
+        ],
+        "notes": "Spoken title verified from the audio; this recording contains no date or narrator credit line. Body normalized from the pinned Markdown. The opening italic editorial note is omitted because it is not narrated."
+      },
+      "additional_transcripts": []
+    }
+  ]
+}

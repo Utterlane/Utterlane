@@ -1,0 +1,5 @@
+# Preserve supplied audio and reference transcripts byte for byte across platforms.
+*.mp3 binary
+*.txt -text
+# The CC BY-SA 4.0 legal code is a verbatim copy of the source repository's LICENSE.
+LICENSE-CC-BY-SA-4.0.txt -whitespace
