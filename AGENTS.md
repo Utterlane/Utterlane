@@ -23,6 +23,10 @@ direction, covering product decisions, architecture, UI/UX, and optimization.
   reviewing a change, and seek an approach that preserves them. Existing behavior
   is not a reason to perpetuate a conflict with the intended direction.
 
+## Repository Checkout and Worktree Policy
+
+The canonical root checkout (the primary repository checkout whose `.git` is the common Git directory) must remain checked out on `main` at all times. Agents must not move the root to a feature, PR, CI, release, or detached branch, even temporarily; branch creation, feature edits, builds, commits, and feature tests belong in a linked worktree under `.worktrees/<branch-topic>` created from the verified `main` or `origin/main` tip, never from a stale or unrelated current `HEAD`. Every linked worktree holds a non-default branch, is named from that branch's topic, and must never be named `main`, `master`, or `*-main` or check out `main`/`master`. Integration into `main` happens in the canonical root only when root writes are authorized, or through the authorized PR/forge path otherwise, never in a surrogate `main` worktree. If the root is found on another branch or detached, treat that as drift: pause the affected Git work, preserve existing work and untracked files, and report it for authorized restoration instead of creating a second `main` worktree or continuing on the drifted branch.
+
 ## What Is This App?
 
 An Android voice typing app that works **completely offline**. Speak into your phone and text appears in any app - no internet, no cloud, no data leaving your device.
