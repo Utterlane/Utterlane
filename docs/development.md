@@ -117,10 +117,12 @@ preferences, capture factory and optional services. Android activity-result
 handoffs live in `OnboardingActivity`; pages consume snapshots and typed actions.
 
 Add/reorder informational pages in the registry and provide the matching renderer;
-keep model identities and capability integration in the adapter. The four named
-model cards use stable catalog IDs, so changing the app's default cannot silently
-relabel a different engine as Parakeet Ultra. Current custom models remain usable
-when replaying the guide.
+keep model identities and capability integration in the adapter. Both Settings and
+onboarding derive their native model choices from `ModelCatalog.models`; labels,
+RAM tiers and explanations live on the catalog entries, so adding a catalog entry
+flows to both surfaces without a second hand-maintained list. Stable catalog IDs
+mean changing the app's default cannot silently relabel a different engine as
+Parakeet Ultra. Current custom models remain usable when replaying the guide.
 
 Local vector resources and `assets/onboarding/` are independent of the website.
 `python tools/fetch_onboarding_sample.py --check` verifies the bundled audio
@@ -239,11 +241,43 @@ the model. See [user-facing memory settings](user-guide.md#model-memory).
 | Moondream Parakeet Redux — onboarding default up to 1 GiB RAM | CrispASR / GGUF Q2_0 | **217.2 MB** |
 | Moondream Parakeet Redux — compact native ternary | transcribe.cpp / TQ1_Q8_0 | **159.1 MB** |
 | Whistle — opt-in, CPU-only | Vendored C99 inference / `.cact` | 16.9 MB |
+| Cohere Transcribe 2 — 2.15B | CrispASR `cohere_v2` / GGUF Q8_0, Q6_K, Q5_K or Q4_K | 2.31 GB, 1.80 GB, 1.52 GB or 1.25 GB |
+| Cohere Transcribe 2 Nano — 0.45B | CrispASR `cohere_v2` / GGUF Q8_0, Q6_K, Q5_K or Q4_K | 504 MB, 398 MB, 339 MB or 284 MB |
 
 The CrispASR Redux GGUF conversions are not the original 178 MB Photon packing,
 and published Photon benchmarks do not establish their performance on your phone.
 The Q8 alternatives have on-emulator inference coverage; Q4 variants share the
 backend but have not received a separate on-device inference run.
+
+### Cohere Transcribe 2 and Nano
+
+Cohere Transcribe 2 (2.15B) and Cohere Transcribe 2 Nano (0.45B) run through
+CrispASR's `cohere_v2` backend and use the `cohere-transcribe-v2` GGUF
+architecture. They support 14 languages and word timestamps. Utterlane opens the
+built-in entries with the explicit `cohere_v2` session backend and treats them as
+owned-audio, raw-text models so overlap cannot duplicate text; their word times
+remain available for optional speaker alignment.
+
+The eight verified variants are pinned in `asr/ModelCatalog.kt`. The 2B files come
+from [`cstr/cohere-transcribe-2.0-GGUF`](https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF)
+at revision `22225efed010d41d55c7b6e188111088fab07be4`; the Nano files come from
+[`cstr/cohere-transcribe-2.0-nano-GGUF`](https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF)
+at revision `e6ea048e799a67d0d41085ccb48d72f34a6aaecb`. Both derive from the
+Apache-2.0 Cohere Labs checkpoints [`CohereLabs/cohere-transcribe-2.0`](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)
+and [`CohereLabs/cohere-transcribe-2.0-nano`](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano).
+The 2B variants need substantially more working memory and CPU time than Parakeet;
+upstream CPU measurements report roughly 2.7 GB peak RSS for Q8_0 and 1.7 GB for
+Q4_K, while Nano is roughly 0.5–0.7 GB. Onboarding therefore lists all eight
+variants but keeps the existing RAM-based recommendations on Parakeet Redux Q2_0,
+Ultra Q4 and Ultra Q8; the 2B model is never selected silently on a constrained
+device.
+
+Cohere's word timestamp heads are kept at full precision in every quantized file.
+Source conversion and validation live in CrispASR `models/convert-cohere-asr-v2-to-gguf.py`
+and `docs/validation/cohere-frontend-parity.md`; the Android runtime uses the pinned
+CrispASR revision below. On-device Cohere inference and download verification have
+not yet been recorded in this repository; see the feature handoff for the return
+trigger.
 
 ### Native ternary Redux
 
@@ -257,7 +291,7 @@ memory. See [native ternary QA](qa/redux-native-ternary.md) for measurements.
 
 ### Standard Q2_0 Redux
 
-The Q2_0 model on CrispASR reuses standard ggml blocks. [CrispASR PR 624](https://github.com/CrispStrobe/CrispASR/pull/624) repacks the existing ternary encoder codes and FP16 scales; Android pins `38c32262b68f17d1cc5da18b86c0f1f89685f62d`, containing both PR commits and the default-download update. `tools/prepare_native.py` checks the ggml gitlink `7c0a9284329b168cf29642b5c6b4b47abf6094b2` and c2pa-audio `e40329b83f16f67bb5ddc7bb13ae18de0a9376fc`; the latter supplies a compile-time SHA-256 header with the signer still off. Android builds CrispASR from these sources; the existing sherpa AAR and its cache are separate.
+The Q2_0 model on CrispASR reuses standard ggml blocks. [CrispASR PR 624](https://github.com/CrispStrobe/CrispASR/pull/624) repacks the existing ternary encoder codes and FP16 scales; Android pins `c6f65f1146d8f15b048b9ad1db02d5889ce4f7f9`, which contains the PR 624 commits, the default-download update, `cohere_v2` support and its December 2026 runtime fixes. `tools/prepare_native.py` checks the ggml gitlink `b2c04a757044b418009c9ec7b36485429f0b714e` and c2pa-audio `e40329b83f16f67bb5ddc7bb13ae18de0a9376fc`; the latter supplies a compile-time SHA-256 header with the signer still off. Android builds CrispASR from these sources; the existing sherpa AAR and its cache are separate.
 
 The published [GGUF](https://huggingface.co/cstr/parakeet-redux-GGUF/resolve/da543757/parakeet-redux-q2_0.gguf) is 217,248,256 bytes with SHA-256 `227c2a59d5bb7f543edfe40fda44b380c8e7100f2409468029be99fc9b0caaf9` and 264 Q2_0 tensors (169,869,312 bytes). Utterlane checks the size and digest before publishing the local model. The short commit `da543757` resolved during download; the full Hugging Face revision was not independently verified. Source: [Moondream Parakeet Redux at `2bf128600aac4b16946f7ed8372e56117fe5e23b`](https://huggingface.co/moondream/parakeet-redux/tree/2bf128600aac4b16946f7ed8372e56117fe5e23b), derived from NVIDIA Parakeet v3, [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/); converted with the PR 624 converter.
 
@@ -285,6 +319,8 @@ A model supported upstream still needs the correct converted weights, companions
 and enough device memory. Missing companions are not downloaded implicitly.
 TTS/music models are not speech-input models. Custom models currently use disjoint
 audio chunks so models without word timestamps cannot duplicate overlapping text.
+The import allowlist covers the speech families this app ships backends for,
+including `cohere-transcribe-v2` for user-supplied Cohere Transcribe 2 GGUFs.
 See the [custom-model import steps](user-guide.md#custom-models).
 
 ### Speaker diarization
@@ -362,8 +398,12 @@ Opaque native operations retain configurable fallback budgets. See
 ### User-added models from Hugging Face
 
 Settings → Speech → **Add model from Hugging Face** resolves a repository card
-and stores its GGUF files as one model with one quant per file. The feature is
-Settings-only by design: the onboarding wizard keeps its short list.
+and stores its GGUF files as one model with one quant per file. User-added
+repositories remain Settings-only; all native catalog models, including every
+Cohere Transcribe 2 and Nano quantization, appear in both Settings and onboarding.
+`AppOnboardingServices` derives onboarding choices from `ModelCatalog.models`, and
+`ModelFamilies.settingsModels()` lists the same catalog for Settings; tests keep
+the two surfaces in parity and verify a new catalog entry reaches both.
 
 The Hub access lives in `hub/` and depends on the already pinned OkHttp:
 
