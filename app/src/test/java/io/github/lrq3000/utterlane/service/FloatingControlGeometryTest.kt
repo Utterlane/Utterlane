@@ -6,6 +6,17 @@ import org.junit.Test
 class FloatingControlGeometryTest {
     private val portrait = FloatingControlGeometry(400, 800, 20, 30, 10, 40)
 
+    @Test fun bothHoldTargetsFitAndStaySeparatedAtAnInsetCorner() {
+        val targets = portrait.modeTargets(52, 62, 28, 1f)
+        assertEquals(2, targets.size)
+        for (target in targets) {
+            assertTrue(target.x - target.radius >= 20 && target.x + target.radius <= 390)
+            assertTrue(target.y - target.radius >= 30 && target.y + target.radius <= 760)
+            assertFalse(target.contains(52f, 62f))
+        }
+        assertFalse(targets.first().contains(targets.last().x.toFloat(), targets.last().y.toFloat()))
+    }
+
     @Test fun startRelativePositionHonorsAsymmetricInsetsInBothDirections() {
         assertEquals(20 to 30, portrait.clampPosition(-20, -30, 80, 80, rtl = false))
         assertEquals(10 to 30, portrait.clampPosition(-20, -30, 80, 80, rtl = true))

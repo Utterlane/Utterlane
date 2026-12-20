@@ -11,4 +11,8 @@
     <string name="dictation_settings_background">Continue in background</string>
     <string name="dictation_settings_queue_failed">Could not move the transcription to the background. It can still finish here.</string>
     <string name="dictation_settings_open_failed">Could not open Utterlane Settings.</string>
+    <string name="assistant_settings_discard_warning">Opening Settings now will stop and discard this recording.</string>
+    <string name="assistant_settings_processing_warning">Opening Settings cancels the command. No action will run. Any recorded audio is available for recovery in Audio history.</string>
+    <string name="assistant_settings_back">Back to command</string>
+    <string name="assistant_settings_cancel_command">Cancel command and open Settings</string>
 </resources>

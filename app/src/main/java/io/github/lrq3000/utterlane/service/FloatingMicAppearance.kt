@@ -14,7 +14,7 @@ import androidx.core.graphics.ColorUtils
 import io.github.lrq3000.utterlane.ui.theme.NativeBrandStyle
 
 /** One glyph and one oval for every state. Feedback mutates the fill in place instead of rebuilding views on each frame. */
-internal class FloatingMicAppearance(button: ImageView) {
+internal class FloatingMicAppearance(private val button: ImageView) {
     private val context = button.context
     private val fill = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, null).apply {
         shape = GradientDrawable.OVAL
@@ -23,10 +23,16 @@ internal class FloatingMicAppearance(button: ImageView) {
     private val recording = intArrayOf(0xFFCC2E36.toInt(), 0xFFB3261E.toInt(), 0xFF951522.toInt())
     private val hsv = FloatArray(3)
     private var feedback: ValueAnimator? = null
+    private var mode = FloatingMode.TRANSCRIBE
 
     init { button.background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), fill, null) }
 
-    fun show(recordingNow: Boolean, theme: String) {
+    fun show(recordingNow: Boolean, theme: String, selectedMode: FloatingMode) {
+        if (mode != selectedMode) {
+            mode = selectedMode
+            button.setImageResource(mode.glyph)
+        }
+        button.contentDescription = context.getString(mode.label)
         idle = NativeBrandStyle.palette(context, theme).waveform.map { it.toArgb() }.toIntArray()
         if (recordingNow) {
             cancelFeedback()

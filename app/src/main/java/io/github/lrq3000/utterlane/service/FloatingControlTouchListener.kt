@@ -1,7 +1,10 @@
 package io.github.lrq3000.utterlane.service
 
+import android.os.Handler
+import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -15,10 +18,18 @@ internal class FloatingControlTouchListener(
     private val onResize: (Int) -> Unit,
     private val onFinish: (resized: Boolean) -> Unit,
     private val onDragVisibility: (Boolean) -> Unit,
-    private val onDrop: () -> Boolean
+    private val onDrop: () -> Boolean,
+    private val onHold: () -> Boolean,
+    private val onHoldMove: (Float, Float) -> Unit,
+    private val onHoldEnd: (Float?, Float?) -> Unit
 ) : View.OnTouchListener {
+    private val handler = Handler(Looper.getMainLooper())
+    private val hold = Runnable {
+        if (active && !dragged && !multiple) held = onHold()
+    }
     private var active = false
     private var dragged = false
+    private var held = false
     private var multiple = false
     private var resized = false
     private var downX = 0f
@@ -42,18 +53,23 @@ internal class FloatingControlTouchListener(
             downY = event.rawY
             start = position()
             horizontalDirection = if (isRtl()) -1 else 1
+            handler.postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
             return true
         }
         if (!active) return true // CANCEL followed by a stray UP is never a click.
 
         when (event.actionMasked) {
             MotionEvent.ACTION_POINTER_DOWN -> {
+                handler.removeCallbacks(hold)
+                if (held) onHoldEnd(null, null)
                 if (!multiple && dragged) onDragVisibility(false)
                 multiple = true
                 if (pinchFirst == -1) beginPinch(event)
             }
             MotionEvent.ACTION_MOVE -> {
                 if (event.pointerCount > 1) {
+                    handler.removeCallbacks(hold)
+                    if (held && !multiple) onHoldEnd(null, null)
                     if (!multiple && dragged) onDragVisibility(false)
                     multiple = true
                     if (pinchFirst == -1) beginPinch(event)
@@ -62,7 +78,9 @@ internal class FloatingControlTouchListener(
                         onResize((pinchSize * span / pinchSpan).roundToInt())
                         resized = true
                     } else if (span > 0f) beginPinch(event)
-                } else if (!multiple) move(event)
+                } else if (!multiple) {
+                    if (held) onHoldMove(event.rawX, event.rawY) else move(event)
+                }
             }
             MotionEvent.ACTION_POINTER_UP -> {
                 multiple = true
@@ -70,6 +88,12 @@ internal class FloatingControlTouchListener(
                 if (lifted == pinchFirst || lifted == pinchSecond) beginPinch(event, event.actionIndex)
             }
             MotionEvent.ACTION_UP -> {
+                if (held) {
+                    if (!multiple) onHoldEnd(event.rawX, event.rawY)
+                    held = false
+                    cancel()
+                    return true
+                }
                 if (!multiple) move(event)
                 val tap = !multiple && !dragged
                 val dismissed = !multiple && dragged && onDrop()
@@ -83,8 +107,11 @@ internal class FloatingControlTouchListener(
 
     /** Configuration changes can invalidate the raw-coordinate baseline mid-gesture. */
     fun cancel(persist: Boolean = true) {
+        handler.removeCallbacks(hold)
         if (!active) return
         active = false
+        if (held) onHoldEnd(null, null)
+        held = false
         if (dragged) onDragVisibility(false)
         if (persist && (dragged || resized)) onFinish(resized)
     }
@@ -101,7 +128,10 @@ internal class FloatingControlTouchListener(
             if (hypot(hx, hy) > touchSlop) dragged = true
         }
         if (hypot(dx, dy) > touchSlop) dragged = true
-        if (dragged && !wasDragging) onDragVisibility(true)
+        if (dragged && !wasDragging) {
+            handler.removeCallbacks(hold)
+            onDragVisibility(true)
+        }
         if (dragged) onMove(start.first + horizontalDirection * dx.roundToInt(), start.second + dy.roundToInt())
     }
 

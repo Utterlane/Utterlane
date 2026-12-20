@@ -18,39 +18,39 @@ internal class DictationSession(
     onCaptureEnded: () -> Unit = {},
     onWarning: (String) -> Unit = {},
     onReady: () -> Unit = {},
-    onClosed: (backgrounded: Boolean) -> Unit = {}
+    onClosed: (backgrounded: Boolean) -> Unit = {},
+    private val privateCommand: Boolean = false
 ) {
     private val app = UtterlaneApp.instance
     private val context = context.applicationContext
-    private val handoff = DictationQueueHandoff.create(context)
+    private val handoff = if (privateCommand) null else DictationQueueHandoff.create(context)
     private lateinit var capture: MicrophoneSession
     private var completion: Job? = null
     private var backgroundRequest: (() -> Unit)? = null
     val metrics get() = capture.metrics
     val speakers get() = capture.speakerControl
-    val ownsNavigation get() = backgroundRequest != null || handoff.ownsNavigation
+    val ownsNavigation get() = backgroundRequest != null || handoff?.ownsNavigation == true
 
     init {
-        capture = app.microphoneSessions.create(context, handoff.producerScope, onText,
+        capture = app.microphoneSessions.create(context, handoff?.producerScope ?: app.applicationScope, onText,
             onComplete = { store, error ->
                 submitBackgroundIfReleased()
                 backgroundRequest = null
-                completion = handoff.complete(store, error?.message, speakers.retryPreference.value) {
-                    onComplete(capture, store, error)
-                }
+                if (handoff == null) onComplete(capture, store, error)
+                else completion = handoff.complete(store, error?.message, speakers.retryPreference.value) { onComplete(capture, store, error) }
                 // Admission failure has no producer and therefore no platform close callback.
                 if (error?.kind == SessionFailure.Kind.BUSY) onClosed(false)
             },
             onCaptureEnded = { submitBackgroundIfReleased(); onCaptureEnded() }, onWarning = onWarning, onReady = onReady,
             onSessionClosed = {
-                val finalization = completion ?: handoff.interrupted(context.getString(R.string.stream_cancelled))
+                val finalization = completion ?: handoff?.interrupted(context.getString(R.string.stream_cancelled))
                 // When publication is outstanding, its accepted or foreground callback still owns the host.
                 if (finalization != null) app.applicationScope.launch {
                     finalization.join()
-                    onClosed(handoff.ownsNavigation)
-                } else onClosed(handoff.ownsNavigation)
+                    onClosed(handoff?.ownsNavigation == true)
+                } else onClosed(handoff?.ownsNavigation == true)
             },
-            keepResultAudio = true, openRecoveryOnFailure = false)
+            keepResultAudio = true, openRecoveryOnFailure = false, privateCommand = privateCommand)
     }
 
     fun start() = capture.start()
@@ -58,6 +58,11 @@ internal class DictationSession(
     fun cancel(discard: Boolean = true) { if (!ownsNavigation) capture.cancel(discard) }
 
     fun stopInBackground(accepted: () -> Unit) {
+        if (privateCommand) {
+            // A dismissed command can retain its original audio, but it must never become a retryable command or a queued transcript.
+            cancel(discard = false)
+            return
+        }
         if (ownsNavigation || completion != null) return
         backgroundRequest = accepted
         if (capture.captureReleased) submitBackgroundIfReleased() else capture.stop()
@@ -70,15 +75,19 @@ internal class DictationSession(
         if (!capture.captureReleased || metrics.state.value.capturedSamples == 0L) return
         val audio = capture.audioId ?: return
         backgroundRequest = null
-        handoff.submit(audio, speakers.retryPreference.value == true, accepted) { notifyDictationQueueFailure(context, it) }
+        handoff?.submit(audio, speakers.retryPreference.value == true, accepted) { notifyDictationQueueFailure(context, it) }
     }
 
     fun confirmSettings(phase: CapturePhase, open: () -> Unit): Boolean {
         if (metrics.state.value.phase != phase || ownsNavigation) return false
         return when (phase) {
             CapturePhase.CAPTURING -> capture.discardWhileCapturing().also { if (it) open() }
-            CapturePhase.PROCESSING -> capture.audioId?.takeIf { capture.captureReleased }?.let { audio ->
-                handoff.submit(audio, speakers.retryPreference.value == true, open) {
+            CapturePhase.PROCESSING -> if (privateCommand) {
+                capture.cancel(discard = false)
+                open()
+                true
+            } else capture.audioId?.takeIf { capture.captureReleased }?.let { audio ->
+                handoff?.submit(audio, speakers.retryPreference.value == true, open) {
                     notifyDictationQueueFailure(context, it)
                 }
             } ?: false

@@ -283,7 +283,7 @@ class WhistleQueueRegressionTest {
 
     private fun startLive() {
         liveSession = app.applicationScope.async(start = CoroutineStart.UNDISPATCHED) {
-            recognizer.createLiveSession(RuntimeOptions(), LiveSpeakerControl().apply { set(false) }, live, { _, _ -> }, {}, {})
+            recognizer.createLiveSession(RuntimeOptions(), LiveSpeakerControl().apply { set(false) }, live, { _, _ -> }, {}) {}
         }
     }
 

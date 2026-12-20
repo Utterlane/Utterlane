@@ -22,10 +22,10 @@ class RecordingOverlay(private val context: Context, private val onSettings: (Ca
     var onDoneClick: (() -> Unit)? = null
     var onCancelClick: (() -> Unit)? = null
 
-    fun show() {
+    fun show(privateCommand: Boolean = false) {
         if (overlayView != null) return
         windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val view = RecordingPanel(context, { onDoneClick?.invoke() }, { onCancelClick?.invoke() }, onSettings)
+        val view = RecordingPanel(context, { onDoneClick?.invoke() }, { onCancelClick?.invoke() }, onSettings, privateCommand)
         overlayView = view; panel = view
         // Navigation/cutout padding keeps the large stop target above system controls.
         ViewCompat.setOnApplyWindowInsetsListener(view) { root, insets ->
@@ -38,7 +38,7 @@ class RecordingOverlay(private val context: Context, private val onSettings: (Ca
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.BOTTOM }
         windowManager?.addView(view, params)
     }
-    fun bind(scope: CoroutineScope, metrics: StateFlow<CaptureSnapshot>, speakers: LiveSpeakerControl) {
+    fun bind(scope: CoroutineScope, metrics: StateFlow<CaptureSnapshot>, speakers: LiveSpeakerControl?) {
         panel?.bind(scope, metrics, speakers)
     }
     fun setStatus(text: String) { panel?.preview(text) }
