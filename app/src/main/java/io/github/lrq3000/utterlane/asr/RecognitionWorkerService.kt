@@ -93,8 +93,9 @@ class RecognitionWorkerService : Service() {
         activeProgress?.stage("model_load")
         val threads = RuntimeOptions.resolveThreads(options.asrThreads)
         val candidate = when (model.backend) {
-            ModelBackend.CRISP -> if (model.isCustom) {
-                CrispGenericBackend(File(directory, model.primaryFile).absolutePath, model.codecFile?.let { File(directory, it).absolutePath }, threads)
+            ModelBackend.CRISP -> if (model.crispUsesSession) {
+                CrispGenericBackend(File(directory, model.primaryFile).absolutePath,
+                    model.codecFile?.let { File(directory, it).absolutePath }, threads, model.crispSessionBackend)
             } else CrispParakeetBackend(File(directory, "model.gguf").absolutePath, threads)
             ModelBackend.TRANSCRIBE_CPP -> TranscribeCppBackend(File(directory, "model.gguf").absolutePath, threads)
             ModelBackend.SHERPA -> ParakeetRecognizer(this, directory.absolutePath, threads).also { check(it.isReady()) { "ONNX initialization failed" } }

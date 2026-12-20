@@ -36,14 +36,16 @@ object GgufHeader {
      *
      * CrispASR's runtime table knows many more names (whisper, canary, TTS and
      * music models). Offering them here would advertise capability the app does
-     * not ship: the speech pipeline is Parakeet/Nemotron-only, and everything
-     * else would load text the UI cannot label or reason about. Unknown
-     * architectures are rejected by name instead of silently accepted.
+     * not ship: the speech pipeline ships Parakeet, Nemotron, Haas and Cohere
+     * Transcribe 2 backends, and everything else would load text the UI cannot
+     * label or reason about. Unknown architectures are rejected by name instead
+     * of silently accepted.
      */
     val supportedSpeechArchitectures: Set<String> = setOf(
         "parakeet", "parakeet-tdt", "parakeet-ja", "parakeet_ja",
         "haas", "haas-asr", "haas_asr", "haas-ja", "haas_ja",
-        "nemotron", "nemotron-asr", "nemotron-streaming"
+        "nemotron", "nemotron-asr", "nemotron-streaming",
+        "cohere-transcribe-v2"
     )
 
     fun isSupportedSpeechArchitecture(architecture: String): Boolean =

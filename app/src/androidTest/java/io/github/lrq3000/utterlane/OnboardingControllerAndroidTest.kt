@@ -16,7 +16,9 @@ import io.github.lrq3000.utterlane.asr.LiveSpeakerControl
 import io.github.lrq3000.utterlane.asr.ModelArtifact
 import io.github.lrq3000.utterlane.asr.ModelBackend
 import io.github.lrq3000.utterlane.asr.ModelDefinition
+import io.github.lrq3000.utterlane.asr.ModelExplanation
 import io.github.lrq3000.utterlane.asr.ModelManager
+import io.github.lrq3000.utterlane.asr.ModelTier
 import io.github.lrq3000.utterlane.asr.ModelSlot
 import io.github.lrq3000.utterlane.asr.ModelSlotPreference
 import io.github.lrq3000.utterlane.onboarding.*

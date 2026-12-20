@@ -20,7 +20,7 @@ class GgufHeaderTest {
 
     @Test fun acceptsTheArchitecturesThisAppShipsBackendsFor() {
         for (arch in listOf("parakeet", "parakeet-tdt", "parakeet-ja", "haas", "nemotron",
-            "nemotron-asr", "nemotron-streaming")) {
+            "nemotron-asr", "nemotron-streaming", "cohere-transcribe-v2")) {
             assertTrue(arch, GgufHeader.isSupportedSpeechArchitecture(arch))
         }
         for (arch in listOf("sortformer", "whisper", "llama", "kokoro", "vits", "unknown")) {

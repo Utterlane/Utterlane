@@ -69,7 +69,7 @@ internal fun SpeechModelSection() {
     }
 
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        ModelFamilies.native.forEach { family ->
+        ModelFamilies.settingsCards.forEach { family ->
             key(family.id) {
                 val readiness = rememberQuantReadiness(manager, family.models, readinessRefreshKey(transfer, selected.id) + ":" + revision)
                 QuantModelCard(

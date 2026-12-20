@@ -65,7 +65,7 @@ fun ModelSelector(openRequested: Boolean = false, onOpenHandled: () -> Unit = {}
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 // Variants shown by a family card or a user-added card are excluded:
                 // two controls for one model would disagree about the selected quant.
-                (ModelCatalog.models.filterNot { it.id in hidden } + custom.filterNot { it.id in hidden }).forEach { model ->
+                (ModelFamilies.settingsStandalone() + custom.filterNot { it.id in hidden }).forEach { model ->
                     TextButton(onClick = {
                         scope.launch {
                             try { app.recognizerManager.selectModel(model); choose = false }

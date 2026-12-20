@@ -17,6 +17,8 @@ import io.github.lrq3000.utterlane.UtterlaneApp
 import io.github.lrq3000.utterlane.asr.DiarizationModel
 import io.github.lrq3000.utterlane.asr.ModelCatalog
 import io.github.lrq3000.utterlane.asr.ModelDefinition
+import io.github.lrq3000.utterlane.asr.ModelExplanation
+import io.github.lrq3000.utterlane.asr.ModelTier
 import io.github.lrq3000.utterlane.asr.ModelManager
 import io.github.lrq3000.utterlane.asr.QuantReadiness
 import io.github.lrq3000.utterlane.asr.SpeakerModelRamp
@@ -58,14 +60,10 @@ class AppOnboardingServices(private val app: UtterlaneApp) : OnboardingServices 
     private val ready = MutableStateFlow(false)
     private val permissions = MutableStateFlow(OnboardingPermissions())
     private val definitions = ModelCatalog.models.associateBy { it.id }
-    private val featured = listOfNotNull(
-        option(ModelCatalog.REDUX_Q2, "Parakeet Redux Q2_0", ModelExplanation.REDUX, ModelTier.COMPACT),
-        option(ModelCatalog.REDUX_TERNARY, "Parakeet Redux TQ1", ModelExplanation.REDUX_TQ1),
-        option(ModelCatalog.ULTRA_Q8, "Parakeet Ultra Q8", ModelExplanation.ULTRA_Q8, ModelTier.FULL),
-        definitions["parakeet-ultra-q4_k"]?.let { option(it, "Parakeet Ultra Q4", ModelExplanation.ULTRA_Q4, ModelTier.BALANCED) },
-        definitions[ModelCatalog.PARAKEET_V3.id]?.let { option(it, "Parakeet v3", ModelExplanation.ORIGINAL) }
-    )
-    private val featuredIds = featured.map { it.id }.toSet()
+    // Onboarding and Settings share ModelCatalog.models as their only native model list;
+    // per-model labels, tiers and explanations live on the catalog entries themselves.
+    private val catalogModels = onboardingModelsFromCatalog()
+    private val catalogIds = catalogModels.map { it.id }.toSet()
     private val ram = io.github.lrq3000.utterlane.util.DeviceMemory.totalBytes(app)
     private val installerPackage by lazy { app.onboardingInstallerPackage() }
 
@@ -111,9 +109,9 @@ class AppOnboardingServices(private val app: UtterlaneApp) : OnboardingServices 
 
         return combine(preferences, speech.selected, speech.downloadState, speakerState, permissions) {
             prefs, selected, download, speaker, granted ->
-            val models = if (selected.id in featuredIds) featured else featured + option(selected)
+            val models = if (selected.id in catalogIds) catalogModels else catalogModels + option(selected)
             val firstIndex = if (recommendedTier == null) models.indexOfFirst { it.id == selected.id }
-                else featured.indexOfFirst { it.tier == recommendedTier }
+                else models.indexOfFirst { it.tier == recommendedTier }
             val orderedModels = if (firstIndex > 0) models.toMutableList().apply { add(0, removeAt(firstIndex)) }
                 else models
             OnboardingDeviceState(models = orderedModels,

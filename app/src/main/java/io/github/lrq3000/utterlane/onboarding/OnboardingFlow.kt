@@ -1,8 +1,7 @@
 package io.github.lrq3000.utterlane.onboarding
 
 import android.os.Build
-
-enum class ModelTier { COMPACT, BALANCED, FULL }
+import io.github.lrq3000.utterlane.asr.ModelTier
 
 object ModelRecommendation {
     private const val GIB = 1L shl 30
