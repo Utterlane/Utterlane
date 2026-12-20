@@ -6,7 +6,7 @@
 ## Installation and updates
 
 Use an **Android 8.0+ device with ARM64 support** and leave room for a speech model
-(approximately 159–674 MB for the catalog models; custom models vary).
+(approximately 159 MB–2.31 GB for the catalog models; custom models vary).
 
 ### GitHub Releases
 
@@ -58,8 +58,10 @@ On a fresh install, setup preselects a model using Android-reported total RAM. I
 | Above 1 GiB, up to and including 2 GiB | Parakeet Ultra Q4 |
 | Above 2 GiB | Parakeet Ultra Q8 |
 
-You can choose any featured model, including
-the original Parakeet v3. A recommendation does not guarantee memory availability.
+You can choose any model in the catalog, including the original Parakeet v3,
+Whistle, and all eight Cohere Transcribe 2 and Nano quantizations. The 2B Cohere
+models need a large download and substantially more working memory; the smaller
+Nano variants are lighter. A recommendation does not guarantee memory availability.
 **Next/Download** installs the selected speech model; progress, retry and cancellation are shown on a separate page. When the page says **Download complete**, tap **Continue** to proceed. **Import from folder** supports offline setup.
 
 While a speech or speaker model is downloading on screen, Utterlane prevents automatic screen timeout. You can still lock the device yourself. If a download is interrupted, use **Try again**, **Resume speaker model download**, or **Download** to reuse verified files and resume a partial file when the server supports it. Explicitly canceling an active download removes its partial files.
@@ -238,8 +240,14 @@ works without a network connection.
 | Moondream Parakeet Redux | 674 MB or 402 MB |
 | Moondream Parakeet Redux Q2_0 — default compact Redux | 217.2 MB |
 | Moondream Parakeet Redux — compact native ternary | 159.1 MB |
+| Whistle — CPU-only | 16.9 MB |
+| Cohere Transcribe 2 | 2.31 GB, 1.80 GB, 1.52 GB or 1.25 GB (Q8_0, Q6_K, Q5_K, Q4_K) |
+| Cohere Transcribe 2 Nano | 504 MB, 398 MB, 339 MB or 284 MB (Q8_0, Q6_K, Q5_K, Q4_K) |
 
-The app needs working memory in addition to storage for the download. Speed and
+The app needs working memory in addition to storage for the download. Cohere
+Transcribe 2 is the largest option: allow about 1.7–2.7 GB of working memory for
+its 2B variants depending on quantization, versus roughly 0.5–0.7 GB for Nano.
+Speed and
 accuracy depend on your device and model. For formats, backends, and measurements,
 see the [technical model guide](development.md#recognition-backends-and-models).
 
@@ -255,7 +263,9 @@ transcribed in its spoken language without selecting a language or restarting.
 Supported languages: Bulgarian, Croatian, Czech, Danish, Dutch, English, Estonian,
 Finnish, French, German, Greek, Hungarian, Italian, Latvian, Lithuanian, Maltese,
 Polish, Portuguese, Romanian, Russian, Slovak, Slovenian, Spanish, Swedish, and
-Ukrainian.
+Ukrainian. The Cohere Transcribe 2 and Nano models cover 14 languages—Arabic,
+German, Greek, English, Spanish, French, Italian, Japanese, Korean, Dutch, Polish,
+Portuguese, Vietnamese and Chinese—with automatic language detection.
 
 ### App language
 

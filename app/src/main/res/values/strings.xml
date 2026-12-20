@@ -333,6 +333,7 @@
     <string name="model_ternary_attribution">Moondream / NVIDIA · CC-BY-4.0 · Nairod785 ternary conversion · transcribe.cpp native runtime</string>
     <string name="model_whistle_description">Offline, CPU-only. Detects English, German, French, Spanish, Italian, Dutch and Polish per segment. No translation or word timestamps.</string>
     <string name="model_whistle_attribution">Whistle by Cactus Compute · Apache 2.0</string>
+    <string name="model_cohere_attribution" translatable="false">Cohere Labs · Apache-2.0 · CrispASR GGUF runtime</string>
     <string name="whistle_incomplete">Whistle could not finish this audio segment. Retry or choose another speech model.</string>
     <string name="whistle_speakers_unavailable">Whistle does not support aligning words with speakers. Transcription continues without automatic speaker labels.</string>
     <string name="model_custom">Custom model…</string>

@@ -64,13 +64,24 @@ std::vector<float> audio(JNIEnv* env, jfloatArray input, bool allowEmpty = false
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_io_github_lrq3000_utterlane_asr_CrispGenericBackend_openNative(JNIEnv* env, jobject, jstring path, jstring codec, jint threads) {
+Java_io_github_lrq3000_utterlane_asr_CrispGenericBackend_openNative(JNIEnv* env, jobject, jstring path, jstring codec, jint threads, jstring backend) {
     if (threads < 1 || threads > 32) { error(env, "Invalid ASR thread count"); return 0; }
     const char* filename = env->GetStringUTFChars(path, nullptr);
+    std::string backend_name;
+    const char* backend_ptr = nullptr;
+    if (backend) {
+        const char* raw_backend = env->GetStringUTFChars(backend, nullptr);
+        if (!raw_backend) { env->ReleaseStringUTFChars(path, filename); return 0; }
+        backend_name.assign(raw_backend);
+        env->ReleaseStringUTFChars(backend, raw_backend);
+        // Built-in Cohere entries name cohere_v2 explicitly; null keeps the
+        // generic GGUF architecture detector for user-added models.
+        if (!backend_name.empty()) backend_ptr = backend_name.c_str();
+    }
     crispasr_session* session = nullptr;
     try {
         crispasr_open_params_v1 params{2, threads, 0, 0, 1, 0, {0}};
-        session = crispasr_session_open_with_params(filename, nullptr, &params);
+        session = crispasr_session_open_with_params(filename, backend_ptr, &params);
         if (!session) throw std::runtime_error("CrispASR could not load this model. Import a supported speech model and its companion files.");
         if (codec) {
             const char* raw = env->GetStringUTFChars(codec, nullptr);

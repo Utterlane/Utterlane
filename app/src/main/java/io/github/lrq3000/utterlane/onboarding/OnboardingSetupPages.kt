@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.lrq3000.utterlane.R
+import io.github.lrq3000.utterlane.asr.ModelExplanation
 import io.github.lrq3000.utterlane.settings.QuantModelCard
 import io.github.lrq3000.utterlane.ui.theme.LocalBrandPalette
 
@@ -46,8 +47,12 @@ internal fun ModelChoicePage(page: OnboardingPage, state: OnboardingUiState, act
                         ModelExplanation.ULTRA_Q8 -> R.string.onboarding_model_q8
                         ModelExplanation.ULTRA_Q4 -> R.string.onboarding_model_q4
                         ModelExplanation.REDUX -> R.string.onboarding_model_redux
+                        ModelExplanation.REDUX_LARGER -> R.string.onboarding_model_redux_larger
                         ModelExplanation.REDUX_TQ1 -> R.string.model_redux_tq1_comparison
+                        ModelExplanation.WHISTLE -> R.string.onboarding_model_whistle
                         ModelExplanation.ORIGINAL -> R.string.onboarding_model_original
+                        ModelExplanation.COHERE -> R.string.onboarding_model_cohere
+                        ModelExplanation.COHERE_NANO -> R.string.onboarding_model_cohere_nano
                         ModelExplanation.CURRENT -> R.string.onboarding_model_current
                     }), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(stringResource(R.string.onboarding_download_size, (model.bytes / 1_000_000L).toInt()),

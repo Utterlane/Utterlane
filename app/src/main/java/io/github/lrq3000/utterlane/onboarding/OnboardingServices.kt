@@ -1,14 +1,33 @@
 package io.github.lrq3000.utterlane.onboarding
 
 import android.net.Uri
+import io.github.lrq3000.utterlane.asr.ModelCatalog
+import io.github.lrq3000.utterlane.asr.ModelDefinition
+import io.github.lrq3000.utterlane.asr.ModelExplanation
+import io.github.lrq3000.utterlane.asr.ModelTier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
 
-enum class ModelExplanation { ULTRA_Q8, ULTRA_Q4, REDUX, REDUX_TQ1, ORIGINAL, CURRENT }
 data class OnboardingModel(
     val id: String, val name: String, val bytes: Long,
     val explanation: ModelExplanation, val tier: ModelTier? = null
 )
+
+/**
+ * Derive every onboarding choice from the same catalog Settings renders. Passing
+ * a catalog list keeps the mapping pure and lets tests prove a new entry flows
+ * into both surfaces without editing a second list.
+ */
+internal fun onboardingModelsFromCatalog(models: List<ModelDefinition> = ModelCatalog.models): List<OnboardingModel> =
+    models.map { model ->
+        OnboardingModel(
+            id = model.id,
+            name = model.onboardingName ?: model.name,
+            bytes = model.downloadBytes,
+            explanation = model.explanation,
+            tier = model.tier
+        )
+    }
 enum class TransferPhase { IDLE, DOWNLOADING, IMPORTING, VERIFYING, READY, ERROR }
 data class OnboardingTransfer(val phase: TransferPhase = TransferPhase.IDLE, val progress: Int = 0, val error: String? = null,
     val connecting: Boolean = false) {

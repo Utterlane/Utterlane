@@ -76,9 +76,26 @@ class OnboardingModelSelectionTest {
         assertEquals(selected.id, unknownRam.device.selectedModelId)
         assertEquals(selected.id, unknownRam.choice?.id)
         assertEquals(listOf(
-            "parakeet-redux-q8_0", "parakeet-redux-q2_0", "parakeet-redux-tq1-q8-native",
-            "parakeet-ultra-q8_0", "parakeet-ultra-q4_k", "parakeet-v3"
+            "parakeet-redux-q8_0", "parakeet-v3", "parakeet-ultra-q8_0", "parakeet-redux-q2_0",
+            "parakeet-ultra-q4_k", "parakeet-redux-q4_k", "parakeet-redux-tq1-q8-native", "whistle",
+            "cohere-transcribe-2-q8_0", "cohere-transcribe-2-q6_k", "cohere-transcribe-2-q5_k", "cohere-transcribe-2-q4_k",
+            "cohere-transcribe-2-nano-q8_0", "cohere-transcribe-2-nano-q6_k", "cohere-transcribe-2-nano-q5_k",
+            "cohere-transcribe-2-nano-q4_k"
         ), unknownRam.device.models.map { it.id })
+    }
+
+    @Test fun allCatalogModelsIncludingEveryCohereQuantAppearInOnboarding() = runBlocking {
+        repository.update { OnboardingProgress() }
+        assertTrue(repository.prepareAutomaticLaunch(existingConfiguration = false))
+        val state = initialize(0L)
+        assertEquals(ModelCatalog.models.map { it.id }.toSet(), state.device.models.map { it.id }.toSet())
+        val cohere = ModelCatalog.models.filter { it.crispSessionBackend == ModelCatalog.COHERE_V2_BACKEND }
+        assertEquals(8, cohere.size)
+        for (model in cohere) {
+            val choice = state.device.models.single { it.id == model.id }
+            assertEquals("Onboarding name for ${model.id}", model.onboardingName ?: model.name, choice.name)
+            assertEquals("Onboarding size for ${model.id}", model.downloadBytes, choice.bytes)
+        }
     }
 
     private suspend fun initialize(ram: Long, replay: Boolean = false): OnboardingUiState = withContext(Dispatchers.Main) {

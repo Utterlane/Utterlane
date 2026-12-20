@@ -588,6 +588,7 @@ private fun SettingsScreen(
                     text = when {
                         selectedModel.id == "parakeet-v3" -> stringResource(R.string.model_attribution)
                         selectedModel.id == "whistle" -> stringResource(R.string.model_whistle_attribution)
+                        selectedModel.id.startsWith("cohere-transcribe-2") -> stringResource(R.string.model_cohere_attribution)
                         selectedModel.backend == io.github.lrq3000.utterlane.asr.ModelBackend.TRANSCRIBE_CPP -> stringResource(R.string.model_ternary_attribution)
                         else -> stringResource(R.string.model_moondream_attribution)
                     },
@@ -600,6 +601,9 @@ private fun SettingsScreen(
                                 val modelUrl = when {
                                     selectedModel.id == "parakeet-v3" -> "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"
                                     selectedModel.id == "whistle" -> selectedModel.artifacts.single().url.substringBefore("/resolve/")
+                                    selectedModel.id.startsWith("cohere-transcribe-2") ->
+                                        if ("-nano-" in selectedModel.id) "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano"
+                                        else "https://huggingface.co/CohereLabs/cohere-transcribe-2.0"
                                     selectedModel.id.contains("ultra") -> "https://huggingface.co/moondream/parakeet-ultra"
                                     else -> "https://huggingface.co/moondream/parakeet-redux"
                                 }

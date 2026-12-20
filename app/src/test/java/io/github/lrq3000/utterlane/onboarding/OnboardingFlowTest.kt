@@ -1,5 +1,7 @@
 package io.github.lrq3000.utterlane.onboarding
 
+import io.github.lrq3000.utterlane.asr.ModelExplanation
+import io.github.lrq3000.utterlane.asr.ModelTier
 import org.junit.Assert.*
 import org.junit.Test
 
