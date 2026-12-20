@@ -15,8 +15,8 @@ RepoType: git
 Repo: https://github.com/Utterlane/Utterlane.git
 
 Builds:
-  - versionName: 2.8.0
-    versionCode: 244
+  - versionName: 2.9.0
+    versionCode: 245
     commit: '@RELEASE_COMMIT@'
     subdir: app
     sudo:
@@ -50,5 +50,5 @@ MaintainerNotes: |-
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
-CurrentVersion: 2.8.0
-CurrentVersionCode: 244
+CurrentVersion: 2.9.0
+CurrentVersionCode: 245

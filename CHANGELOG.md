@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## [2.9.0] - 2026-12-20
+
+### Added
+- Cohere Transcribe 2 (2.15B) and Cohere Transcribe 2 Nano (0.45B) support through CrispASR's `cohere_v2` backend, with Q8_0, Q6_K, Q5_K and Q4_K quantizations for both. Settings and onboarding now derive every native model from one shared catalog, so all supported models, including all eight Cohere variants, are available in both surfaces without maintaining duplicate lists.
+
 ## [2.8.0] - 2026-12-15
 
 ### Added

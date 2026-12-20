@@ -1,0 +1,1 @@
+Cohere Transcribe 2 and Nano (Q8_0, Q6_K, Q5_K, Q4_K) via CrispASR's cohere_v2 backend; Settings and onboarding now share one complete model catalog.

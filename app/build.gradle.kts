@@ -89,8 +89,8 @@ android {
         applicationId = "io.github.lrq3000.utterlane"
         minSdk = 26
         targetSdk = 36
-        versionCode = 244
-        versionName = "2.8.0"
+        versionCode = 245
+        versionName = "2.9.0"
         manifestPlaceholders["appDisplayLabel"] = "@string/app_name"
         manifestPlaceholders["accessibilityDisplayLabel"] = "@string/accessibility_service_label"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
