@@ -17,6 +17,8 @@ file(SHA256 "${CRISP_PREPARED}" CRISP_PREPARED_SHA)
 if(NOT CRISP_EXPECTED_SHA STREQUAL CRISP_PREPARED_SHA)
     message(FATAL_ERROR "CrispASR source pins changed. Run python tools/prepare_native.py before building")
 endif()
+file(STRINGS "${CRISP_PINS}" CRISP_PIN_LINES LIMIT_COUNT 1)
+set(CRISP_REVISION "${CRISP_PIN_LINES}")
 
 # The generic session API owns model dispatch. Android still owns audio I/O and
 # downloads; disabling optional codecs also keeps the build source-pinned.
@@ -49,11 +51,19 @@ foreach(kernel ggml ggml-base ggml-cpu)
     target_compile_options(${kernel} PRIVATE -O3)
 endforeach()
 
-add_library(utterlane_crisp SHARED crisp_jni.cpp crisp_session_jni.cpp)
-target_include_directories(utterlane_crisp PRIVATE
+# The facade is the only target that includes or links CrispASR headers and
+# symbols. JNI code consumes only utterlane_engine.h opaque handles.
+add_library(utterlane_engine STATIC utterlane_engine.cpp)
+target_include_directories(utterlane_engine PRIVATE
     "${CRISP_SOURCE}/src" "${CRISP_SOURCE}/include" "${CRISP_SOURCE}/ggml/src")
+target_compile_options(utterlane_engine PRIVATE -O3 -fvisibility=hidden)
+target_compile_definitions(utterlane_engine PRIVATE "UTTERLANE_ENGINE_UPSTREAM_REVISION=\"${CRISP_REVISION}\"")
+target_link_libraries(utterlane_engine PRIVATE crispasr-lib)
+
+add_library(utterlane_crisp SHARED crisp_jni.cpp crisp_session_jni.cpp)
+target_include_directories(utterlane_crisp PRIVATE "${CMAKE_CURRENT_LIST_DIR}")
 target_compile_options(utterlane_crisp PRIVATE -O3 -fvisibility=hidden)
-target_link_libraries(utterlane_crisp PRIVATE crispasr-lib log)
+target_link_libraries(utterlane_crisp PRIVATE utterlane_engine log)
 
 add_library(utterlane_whistle SHARED
     whistle/whistle_jni.cpp

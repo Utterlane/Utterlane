@@ -1,0 +1,94 @@
+#pragma once
+
+#include <cstdint>
+
+struct FakeEngineState {
+    int parakeet_default_calls = 0;
+    int parakeet_init_calls = 0;
+    int parakeet_free_calls = 0;
+    int parakeet_transcribe_calls = 0;
+    int parakeet_result_free_calls = 0;
+    int last_parakeet_threads = 0;
+    int last_parakeet_use_gpu = -1;
+    int last_parakeet_verbosity = -1;
+    int last_parakeet_use_flash = -1;
+    char last_parakeet_path[128] = {};
+    int last_parakeet_samples = 0;
+    float last_parakeet_sample0 = 0.0f;
+    int64_t last_parakeet_offset = -1;
+    bool fail_parakeet_open = false;
+    bool throw_parakeet_open = false;
+    bool fail_parakeet_transcribe = false;
+    bool throw_parakeet_transcribe = false;
+
+    int session_open_calls = 0;
+    int session_close_calls = 0;
+    int session_codec_calls = 0;
+    int session_set_progress_calls = 0;
+    int session_transcribe_calls = 0;
+    int session_result_free_calls = 0;
+    int session_last_abi_version = 0;
+    int session_last_threads = 0;
+    int session_last_use_gpu = -1;
+    int session_last_verbosity = -1;
+    int session_last_flash_attn = -1;
+    int session_last_n_gpu_layers = -1;
+    int session_last_reserved_nonzero = 0;
+    bool session_backend_is_null = false;
+    char session_last_backend[128] = {};
+    bool session_codec_is_null = true;
+    char session_last_codec[128] = {};
+    int session_last_samples = 0;
+    float session_last_sample0 = 0.0f;
+    int session_progress_invocations = 0;
+    bool session_last_transcribe_had_callback = false;
+    bool fail_session_open = false;
+    bool throw_session_open = false;
+    bool fail_session_codec = false;
+    bool throw_session_codec = false;
+    bool fail_session_transcribe = false;
+    bool throw_session_transcribe = false;
+
+    int speaker_default_calls = 0;
+    int speaker_init_calls = 0;
+    int speaker_free_calls = 0;
+    int speaker_n_speakers_calls = 0;
+    int speaker_options_calls = 0;
+    int speaker_stream_begin_calls = 0;
+    int speaker_stream_free_calls = 0;
+    int speaker_catchup_calls = 0;
+    int speaker_push_calls = 0;
+    int speaker_end_calls = 0;
+    int speaker_set_callback_calls = 0;
+    int speaker_work_invocations = 0;
+    int speaker_last_stage = -1;
+    int speaker_last_threads = 0;
+    int speaker_last_use_gpu = -1;
+    int speaker_last_verbosity = -1;
+    char speaker_last_path[128] = {};
+    int speaker_speakers = 8;
+    int speaker_last_cache = 0;
+    int speaker_last_fifo = 0;
+    int speaker_last_update = 0;
+    char speaker_last_mode[128] = {};
+    int speaker_last_catchup = 0;
+    int speaker_last_samples = 0;
+    float speaker_last_sample0 = 0.0f;
+    int speaker_push_rows = 1;
+    int speaker_end_rows = 1;
+    bool speaker_push_marks_failed = false;
+    bool speaker_end_marks_failed = false;
+    bool speaker_fail_init = false;
+    bool speaker_throw_init = false;
+    bool speaker_fail_options = false;
+    bool speaker_fail_stream_begin = false;
+    bool speaker_throw_stream_begin = false;
+    bool speaker_throw_push = false;
+    bool speaker_throw_end = false;
+    int order_clock = 0;
+    int speaker_stream_free_order = 0;
+    int speaker_model_free_order = 0;
+};
+
+FakeEngineState& fake_state();
+void fake_reset();
