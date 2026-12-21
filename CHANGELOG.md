@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## [2.10.0] - 2026-12-21
+
+### Changed
+- Isolated the bundled CrispASR engine behind Utterlane's versioned C facade and static `utterlane_engine` target, with API and capability compatibility checks, host contract tests, and JNI code that no longer includes upstream CrispASR headers. The engine remains bundled in the APK and is updated through app releases.
+
+### Fixed
+- Corrected the README claim that the CrispASR engine can be updated independently of the app. Compatible models remain independently selectable, downloadable or importable when supported.
+
 ## [2.9.1] - 2026-12-20
 
 ### Added
