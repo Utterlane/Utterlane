@@ -1,30 +1,13 @@
 #include "jni_text.h"
-#include "crispasr_session.h"
-#include "nemotron3_diar.h"
+#include "crisp_jni_common.h"
+#include "utterlane_engine.h"
 #include <memory>
 #include <vector>
-#include <cstdlib>
 #include <stdexcept>
 #include <array>
 
-// Exact versioned POD layout from the pinned crispasr_c_api.cpp. Upstream's
-// public header only forward-declares it; v2 allows an explicitly CPU-only open.
-struct crispasr_open_params_v1 {
-    int abi_version, n_threads, use_gpu, verbosity, flash_attn, n_gpu_layers, reserved[6];
-};
-
 namespace {
-struct SpeakerStream {
-    nemotron3_diar_context* model = nullptr;
-    nemotron3_diar_stream* stream = nullptr;
-    ~SpeakerStream() {
-        if (stream) nemotron3_diar_stream_free(stream);
-        if (model) nemotron3_diar_free(model);
-    }
-};
-// The callback is invocation-scoped and runs on the current native inference
-// thread after completed work. It never lets a merely responsive thread renew
-// the watchdog, and no JNIEnv/global Java reference survives the call.
+// The callback is invocation-scoped and runs on the current native inference thread after completed work. It never lets a merely responsive thread renew the watchdog, and no JNIEnv/global Java reference survives the call.
 struct SpeakerWork {
     JNIEnv* env;
     jobject owner;
@@ -37,8 +20,8 @@ struct SpeakerWork {
     }
 };
 struct SpeakerWorkLease {
-    nemotron3_diar_context* model;
-    ~SpeakerWorkLease() { utterlane_n3d_set_work_callback(model, nullptr, nullptr); }
+    utterlane_speaker_stream* stream;
+    ~SpeakerWorkLease() { utterlane_speaker_stream_set_progress_callback(stream, nullptr, nullptr); }
 };
 struct AsrWork {
     JNIEnv* env;
@@ -51,8 +34,8 @@ struct AsrWork {
     }
 };
 struct AsrWorkLease {
-    crispasr_session* session;
-    ~AsrWorkLease() { crispasr_session_set_progress_callback(session, nullptr, nullptr); }
+    utterlane_session* session;
+    ~AsrWorkLease() { utterlane_session_set_progress_callback(session, nullptr, nullptr); }
 };
 std::vector<float> audio(JNIEnv* env, jfloatArray input, bool allowEmpty = false) {
     const int n = env->GetArrayLength(input);
@@ -65,8 +48,10 @@ std::vector<float> audio(JNIEnv* env, jfloatArray input, bool allowEmpty = false
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_io_github_lrq3000_utterlane_asr_CrispGenericBackend_openNative(JNIEnv* env, jobject, jstring path, jstring codec, jint threads, jstring backend) {
+    if (!requireEngineCompatible(env)) return 0;
     if (threads < 1 || threads > 32) { error(env, "Invalid ASR thread count"); return 0; }
     const char* filename = env->GetStringUTFChars(path, nullptr);
+    if (!filename) return 0;
     std::string backend_name;
     const char* backend_ptr = nullptr;
     if (backend) {
@@ -78,26 +63,26 @@ Java_io_github_lrq3000_utterlane_asr_CrispGenericBackend_openNative(JNIEnv* env,
         // generic GGUF architecture detector for user-added models.
         if (!backend_name.empty()) backend_ptr = backend_name.c_str();
     }
-    crispasr_session* session = nullptr;
+    std::string codec_path;
+    const char* codec_ptr = nullptr;
+    if (codec) {
+        const char* raw_codec = env->GetStringUTFChars(codec, nullptr);
+        if (!raw_codec) { env->ReleaseStringUTFChars(path, filename); return 0; }
+        codec_path.assign(raw_codec);
+        env->ReleaseStringUTFChars(codec, raw_codec);
+        // MiMo-ASR and other explicit-companion backends do not discover
+        // their audio tokenizer from siblings; configure it BEFORE warm-up.
+        codec_ptr = codec_path.c_str();
+    }
+    utterlane_session* session = nullptr;
     try {
-        crispasr_open_params_v1 params{2, threads, 0, 0, 1, 0, {0}};
-        session = crispasr_session_open_with_params(filename, backend_ptr, &params);
-        if (!session) throw std::runtime_error("CrispASR could not load this model. Import a supported speech model and its companion files.");
-        if (codec) {
-            const char* raw = env->GetStringUTFChars(codec, nullptr);
-            const std::string companion(raw);
-            env->ReleaseStringUTFChars(codec, raw);
-            // MiMo-ASR and other explicit-companion backends do not discover
-            // their audio tokenizer from siblings. Configure it BEFORE warm-up.
-            if (crispasr_session_set_codec_path(session, companion.c_str()) != 0)
-                throw std::runtime_error("Cannot load the selected audio tokenizer / codec companion");
-        }
+        session = utterlane_session_open(filename, backend_ptr, codec_ptr, threads);
     } catch (const std::exception& e) {
-        if (session) crispasr_session_close(session);
-        session = nullptr;
         error(env, e.what());
     }
     env->ReleaseStringUTFChars(path, filename);
+    if (!session && !env->ExceptionCheck())
+        error(env, engineErrorOr("CrispASR could not load this model. Import a supported speech model and its companion files."));
     return reinterpret_cast<jlong>(session);
 }
 
@@ -105,7 +90,7 @@ extern "C" JNIEXPORT jobjectArray JNICALL
 Java_io_github_lrq3000_utterlane_asr_CrispGenericBackend_decodeNative(JNIEnv* env, jobject object, jlong handle, jfloatArray input) {
     try {
         if (!handle) throw std::runtime_error("Model is closed");
-        auto* session = reinterpret_cast<crispasr_session*>(handle);
+        auto* session = reinterpret_cast<utterlane_session*>(handle);
         auto cls = env->GetObjectClass(object);
         auto method = env->GetMethodID(cls, "onNativeProgress", "(J)V");
         env->DeleteLocalRef(cls);
@@ -113,29 +98,29 @@ Java_io_github_lrq3000_utterlane_asr_CrispGenericBackend_decodeNative(JNIEnv* en
         AsrWork work{env, object, method};
         // Only supporting backends emit this callback. Opaque single-pass
         // inference remains explicitly protected by its configurable fallback.
-        crispasr_session_set_progress_callback(session, AsrWork::report, &work);
+        utterlane_session_set_progress_callback(session, AsrWork::report, &work);
         AsrWorkLease lease{session};
         auto pcm = audio(env, input);
-        std::unique_ptr<crispasr_session_result, decltype(&crispasr_session_result_free)> result(
-            crispasr_session_transcribe(reinterpret_cast<crispasr_session*>(handle), pcm.data(), pcm.size()), crispasr_session_result_free);
-        if (!result) throw std::runtime_error("CrispASR speech transcription failed");
+        std::unique_ptr<utterlane_session_result, decltype(&utterlane_session_result_free)> result(
+            utterlane_session_transcribe(session, pcm.data(), static_cast<int>(pcm.size())), utterlane_session_result_free);
+        if (!result) throw std::runtime_error(engineErrorOr("CrispASR speech transcription failed"));
         if (env->ExceptionCheck()) return nullptr;
-        const int n = crispasr_session_result_n_segments(result.get());
+        const int n = utterlane_session_result_segment_count(result.get());
         if (n < 0 || n > 8192) throw std::runtime_error("Invalid transcription result");
         std::string text;
         std::vector<std::string> words;
         std::vector<jfloat> starts, ends;
         for (int i = 0; i < n; ++i) {
-            const char* piece = crispasr_session_result_segment_text(result.get(), i);
+            const char* piece = utterlane_session_result_segment_text(result.get(), i);
             if (piece && *piece) { if (!text.empty()) text += ' '; text += piece; }
             if (text.size() > 128000) throw std::runtime_error("Transcription result exceeds IPC budget");
-            const int nw = crispasr_session_result_n_words(result.get(), i);
+            const int nw = utterlane_session_result_word_count(result.get(), i);
             if (nw < 0 || nw + words.size() > 8192) throw std::runtime_error("Word metadata exceeds IPC budget");
             for (int j = 0; j < nw; ++j) {
-                const char* word = crispasr_session_result_word_text(result.get(), i, j);
+                const char* word = utterlane_session_result_word_text(result.get(), i, j);
                 words.emplace_back(word ? word : "");
-                starts.push_back(crispasr_session_result_word_t0(result.get(), i, j) / 100.0f);
-                ends.push_back(crispasr_session_result_word_t1(result.get(), i, j) / 100.0f);
+                starts.push_back(utterlane_session_result_word_t0_cs(result.get(), i, j) / 100.0f);
+                ends.push_back(utterlane_session_result_word_t1_cs(result.get(), i, j) / 100.0f);
             }
         }
         // Preserve the authoritative full text. Timing metadata is optional and
@@ -162,65 +147,57 @@ Java_io_github_lrq3000_utterlane_asr_CrispGenericBackend_decodeNative(JNIEnv* en
 
 extern "C" JNIEXPORT void JNICALL
 Java_io_github_lrq3000_utterlane_asr_CrispGenericBackend_closeNative(JNIEnv*, jobject, jlong handle) {
-    if (handle) crispasr_session_close(reinterpret_cast<crispasr_session*>(handle));
+    if (handle) utterlane_session_close(reinterpret_cast<utterlane_session*>(handle));
 }
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_io_github_lrq3000_utterlane_asr_CrispSpeakerStream_openNative(JNIEnv* env, jobject, jstring path,
     jint threads, jstring mode, jint batch, jint cache, jint fifo, jint update) {
+    if (!requireEngineCompatible(env)) return 0;
     if (threads < 1 || threads > 32 || batch < 1 || batch > 16) { error(env, "Invalid speaker runtime options"); return 0; }
     const char* filename = env->GetStringUTFChars(path, nullptr);
+    if (!filename) return 0;
     const char* preset = env->GetStringUTFChars(mode, nullptr);
-    std::unique_ptr<SpeakerStream> owner(new SpeakerStream());
+    if (!preset) { env->ReleaseStringUTFChars(path, filename); return 0; }
+    utterlane_speaker_stream* stream = nullptr;
     try {
-        auto params = nemotron3_diar_default_params();
-        params.n_threads = threads; params.use_gpu = false; params.verbosity = 0;
-        owner->model = nemotron3_diar_init_from_file(filename, params);
-        if (!owner->model || nemotron3_diar_n_speakers(owner->model) != 8) throw std::runtime_error("Cannot load the eight-speaker diarization model");
-        if (utterlane_n3d_options_v1(owner->model, cache, fifo, update) != 0)
-            throw std::runtime_error("Invalid speaker cache/FIFO/update configuration");
-        owner->stream = nemotron3_diar_stream_begin(owner->model, preset);
-        if (!owner->stream) throw std::runtime_error("Cannot start speaker stream");
-        // Explicitly override environment defaults; only buffered audio is merged.
-        nemotron3_diar_stream_set_catchup(owner->stream, batch);
+        stream = utterlane_speaker_stream_open(filename, threads, preset, batch, cache, fifo, update);
     } catch (const std::exception& e) { error(env, e.what()); }
     env->ReleaseStringUTFChars(path, filename);
     env->ReleaseStringUTFChars(mode, preset);
-    return env->ExceptionCheck() ? 0 : reinterpret_cast<jlong>(owner.release());
+    if (!stream && !env->ExceptionCheck()) error(env, engineErrorOr("Cannot load the eight-speaker diarization model"));
+    return reinterpret_cast<jlong>(stream);
 }
 
 extern "C" JNIEXPORT jfloatArray JNICALL
 Java_io_github_lrq3000_utterlane_asr_CrispSpeakerStream_pushNative(JNIEnv* env, jobject object, jlong handle, jfloatArray input, jboolean final) {
     try {
-        auto* owner = reinterpret_cast<SpeakerStream*>(handle);
-        if (!owner || !owner->stream) throw std::runtime_error("Speaker stream is closed");
+        auto* stream = reinterpret_cast<utterlane_speaker_stream*>(handle);
+        if (!stream) throw std::runtime_error("Speaker stream is closed");
         auto cls = env->GetObjectClass(object);
         auto method = env->GetMethodID(cls, "onNativeProgress", "(JI)V");
         env->DeleteLocalRef(cls);
         if (!method) return nullptr;
         SpeakerWork work{env, object, method};
-        utterlane_n3d_set_work_callback(owner->model, SpeakerWork::report, &work);
-        SpeakerWorkLease lease{owner->model};
+        utterlane_speaker_stream_set_progress_callback(stream, SpeakerWork::report, &work);
+        SpeakerWorkLease lease{stream};
         auto pcm = audio(env, input, true);
-        std::vector<float> combined;
-        auto collect = [&](float* raw, int rows) {
-            std::unique_ptr<float, decltype(&std::free)> data(raw, std::free);
-            if (utterlane_n3d_stream_failed(owner->stream))
-                throw std::runtime_error("Native speaker inference failed; the speaker session must be restarted");
-            if (rows < 0 || rows > 1400 || (rows > 0 && !raw)) throw std::runtime_error("Invalid diarization result");
-            if (rows) combined.insert(combined.end(), raw, raw + rows * 8);
-        };
-        int rows = 0;
-        if (!pcm.empty()) { float* out = nemotron3_diar_stream_push(owner->stream, pcm.data(), pcm.size(), &rows); collect(out, rows); }
-        if (final) { rows = 0; float* out = nemotron3_diar_stream_end(owner->stream, &rows); collect(out, rows); }
+        std::unique_ptr<utterlane_speaker_chunk, decltype(&utterlane_speaker_chunk_free)> chunk(
+            utterlane_speaker_stream_push(stream, pcm.empty() ? nullptr : pcm.data(), static_cast<int>(pcm.size()), final ? 1 : 0),
+            utterlane_speaker_chunk_free);
+        if (!chunk) throw std::runtime_error(engineErrorOr("Native speaker inference failed; the speaker session must be restarted"));
+        const int rows = utterlane_speaker_chunk_row_count(chunk.get());
+        if (rows < 0 || rows > 1400) throw std::runtime_error("Invalid diarization result");
+        const float* probabilities = utterlane_speaker_chunk_data(chunk.get());
+        if (rows > 0 && !probabilities) throw std::runtime_error("Invalid diarization result");
         if (env->ExceptionCheck()) return nullptr;
-        auto output = env->NewFloatArray(combined.size());
-        if (!combined.empty()) env->SetFloatArrayRegion(output, 0, combined.size(), combined.data());
+        auto output = env->NewFloatArray(rows * 8);
+        if (rows > 0) env->SetFloatArrayRegion(output, 0, rows * 8, probabilities);
         return output;
     } catch (const std::exception& e) { error(env, e.what()); return nullptr; }
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_io_github_lrq3000_utterlane_asr_CrispSpeakerStream_closeNative(JNIEnv*, jobject, jlong handle) {
-    delete reinterpret_cast<SpeakerStream*>(handle);
+    if (handle) utterlane_speaker_stream_close(reinterpret_cast<utterlane_speaker_stream*>(handle));
 }
