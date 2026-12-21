@@ -49,7 +49,7 @@ Utterlane is a free, open-source offline voice-typing and audio-transcription ap
 - **Audio-file transcription:** share or open vocal memos and recordings, or monitor a folder for new audio.
 - **Personalize your results:** add word corrections and optional speaker labels.
 - **Real-time meetings transcripts:** Optional streaming speakers diarization with auto detection of the speakers count allows to transcribe meetings in real-time.
-- **Future-proof:** We are not tied to any specific model: our architecture is modular, our optimizations are at the system-level and hence transferable to most other models, and we use the incredible CrispASR engine that supports a myriad of ASR/STT models. Even if the app does not get updated, the CrispASR engine can be independently updated and any model it supports can be loaded with just a HuggingFace URL or from a local file.
+- **Future-proof:** We are not tied to any specific model: our architecture is modular, our optimizations are at the system-level and hence transferable to most other models, and we use the incredible CrispASR engine that supports a myriad of ASR/STT models. The CrispASR engine is bundled with the app and updated through app releases; compatible models can be selected, downloaded, or imported separately when supported.
 
 <p align="center">
   <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" alt="Utterlane Settings in English, with recognition model and microphone options" width="300">

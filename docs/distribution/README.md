@@ -60,6 +60,7 @@ and uses **official MIT-licensed ONNX Runtime 1.23.2 from Maven Central**, check
 against SHA-256 `82048d1f462218adae4ba76477089ab0ba76093d84f733540066db1a8ba6b827`.
 The separately pinned transcribe.cpp source builds the compact ternary backend;
 its vendored ggml remains isolated from CrispASR's ggml.
+The app keeps the pinned CrispASR runtime bundled behind Utterlane's versioned `utterlane_engine` facade, described in the [developer guide](../development.md#crispasr-build-time-facade); the host compatibility and static boundary tests run with the Python test command above and require no device or model. CrispASR engine updates ship with app releases, while compatible model files remain separate downloads or imports.
 The builder does **not** build ONNX Runtime itself. F-Droid permits freely licensed Maven
 Central dependencies under its inclusion policy. Runtime licenses/notices are
 packaged in `assets/native-licenses/`; CrispASR/ggml notices are in

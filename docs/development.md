@@ -44,6 +44,9 @@ provided. See the [signing guide](distribution/README.md#signing-and-github-rele
 ## Tests
 
 ```bash
+# Host-compiled facade contract, static boundary and first-party Python checks; no device or model is required.
+python tools/run_python_tests.py
+
 ./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest
 
 # After installing the app and instrumentation APK, run a focused device test.
@@ -76,6 +79,14 @@ surfaces, `home/` owns the launcher/workspace, `transcribe/` handles files, `his
 and `settings/` and `ui/` provide the interface. Native glue is in
 `app/src/main/cpp/`; [native dependency notices](../app/src/main/assets/native-licenses.txt)
 are also included in the APK.
+
+### CrispASR build-time facade
+
+CrispASR remains bundled in the APK and built from the pinned sources prepared by `python tools/prepare_native.py`; it is not downloaded or swapped at runtime. `app/src/main/cpp/CMakeLists.txt` builds the adapter as the static `utterlane_engine` target and links it into `libutterlane_crisp.so`. Only `utterlane_engine.cpp` includes CrispASR headers (`parakeet.h`, `crispasr_session.h`, `nemotron3_diar.h`) or calls upstream symbols, including the adapted `utterlane_n3d_*` calls and the pinned `crispasr_open_params_v1` layout. The JNI files `crisp_jni.cpp` and `crisp_session_jni.cpp` include only `utterlane_engine.h`, `jni_text.h` and `crisp_jni_common.h`; `utterlane_crisp` does not inherit CrispASR include directories from the engine target.
+
+`utterlane_engine.h` is Utterlane's versioned C ABI (currently API 1.0) with opaque Parakeet, session, result, streaming-diarization and chunk handles, runtime API version, identity and capability queries, and explicit ownership and error reporting. It covers direct Parakeet loading and token timestamps, generic CrispASR sessions with explicit backend names such as `cohere_v2`, codec companion paths, progress callbacks and word timestamps, and streaming Nemotron diarization with cache, FIFO and update options plus completed-work callbacks. Both `crisp_jni_common.h` and each facade open check the required API version and all three capability bits before opening a model; an incompatible engine fails with a clear error and never falls back to a silent model or backend substitution. Backend and catalog policy stays in `ModelCatalog`, not in the facade.
+
+Compatibility and boundary checks run without a device or model as part of `python tools/run_python_tests.py`: `tools/tests/test_crisp_engine_facade.py` compiles the public header as C11 and the adapter against fixture upstream implementations with a host C++17 compiler, exercises version, capability, error, ownership, callback and close behavior, compiles the adapter against the prepared pinned headers when present, and statically verifies CMake target isolation and JNI version-contract use. The host check uses an available system C/C++ compiler and does not download additional tools.
 
 ### Home ownership and shared presentation
 
