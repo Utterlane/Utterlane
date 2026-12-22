@@ -11,7 +11,7 @@ Likewise, older implementation plans in `docs/superpowers` are historical record
 
 Performance and optimization summaries are consolidated in [performance.md](../performance.md); the dated reports in this folder remain the detailed evidence.
 
-The public narrated-blog accuracy corpus lives in [benchmarks/port19_blog/README.md](../../benchmarks/port19_blog/README.md). It contains four CC BY-SA 4.0 audio/reference pairs from Port19 plus the original failing Utterlane v2.5.2 phone transcript from issue #4. Validate it locally with `python benchmarks/port19_blog/validate.py`; `python tools/run_python_tests.py` includes the same checks.
+The public narrated-blog accuracy corpus lives in [benchmarks/port19_blog/README.md](../../benchmarks/port19_blog/README.md). It contains four CC BY-SA 4.0 audio/reference pairs from Port19 plus the original failing Utterlane v2.5.2 phone transcript from issue #4. Validate it locally with `python benchmarks/port19_blog/validate.py`; `python tools/run_python_tests.py` includes the same checks. The controlled `search-2026` evaluation of the issue #4 seam, pause-cut, Precise and streaming fixes is recorded in the [transcription quality report](transcription-quality-2026-12-22.md).
 
 ## Reusable commands
 
