@@ -234,6 +234,18 @@ and duration, notably via using incremental and bounded processing (eg, streamin
 - Use adaptive defaults and detected capabilities where practical instead of hard-coded assumptions. If defaults cannot be adaptively set automatically, offer to add a user-facing option.
 - Treat measurements as diagnostic evidence, not as product goals in themselves; an optimization is valuable only when the complete workflow becomes better without violating the other core values.
 
+## 10. One capability-driven transcription pipeline across models
+
+**Intent:** Every speech model should receive the same well-engineered user experience: fast real processing, fast perceived responsiveness, and robust, faithful transcripts. Optimize these together rather than treating model-specific speed tricks as substitutes for a complete workflow.
+
+**In practice:**
+
+- Keep window planning, shared seam reconciliation, stable committed-prefix emission, selective repair or refinement, queueing, dictionary corrections, and recovery in one shared transcription pipeline. Model backends plug into that pipeline through explicit capabilities: native incremental state, usable word timestamps, maximum effective window and context, overlap-candidate support, local span re-decoding, whole-recording refinement, and memory or thread limits.
+- Select each live and saved-audio strategy from those capabilities. Use native incremental decoding where it is validated for accuracy, latency, memory, and sustained device behavior; otherwise use bounded windows with the shared seam handling. A model that cannot decode incrementally must still receive the same responsiveness, robustness, append-only delivery, and recovery behavior instead of a separate degraded workflow.
+- Reduce redundant work across models: avoid re-encoding or re-decoding accumulated audio, double chunking inside both the app and the engine, unbounded working memory, and work that grows quadratically with recording length. Preserve low time to first useful text and bounded latency alongside final accuracy.
+- When a fast live pass and a stronger refinement pass exist, deliver usable text early from the fast pass and reuse verified segments to repair only questionable spans after Stop or on explicit user request. Full replay remains the fallback when reuse proof is missing or mismatched.
+- Propose engine-level improvements, including upstream CrispASR changes, when they benefit a model family or can be exposed as reusable capabilities. Keep model-specific math behind the engine boundary; share the product pipeline across current and future models.
+
 ## Applying these values
 
 Evaluate changes by their effect on the complete user journey: time to start
