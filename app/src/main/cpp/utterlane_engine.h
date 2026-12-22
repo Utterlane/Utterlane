@@ -10,7 +10,7 @@ extern "C" {
 
 // App-owned C ABI version. The bundled engine and the JNI layer must agree on the major version and runtime minor compatibility; capability bits gate optional surfaces.
 #define UTTERLANE_ENGINE_API_VERSION_MAJOR UINT32_C(1)
-#define UTTERLANE_ENGINE_API_VERSION_MINOR UINT32_C(1)
+#define UTTERLANE_ENGINE_API_VERSION_MINOR UINT32_C(2)
 #define UTTERLANE_ENGINE_API_VERSION ((UTTERLANE_ENGINE_API_VERSION_MAJOR << 16) | UTTERLANE_ENGINE_API_VERSION_MINOR)
 
 // Capability bits describe the engine surfaces Utterlane requires; future engines must implement every required bit before any model is opened.
@@ -39,6 +39,7 @@ typedef struct utterlane_engine_info {
 // Opaque engine-owned handles. Callers never inspect their layouts and release each non-null handle with the matching close or free function; null close and free calls are safe no-ops.
 typedef struct utterlane_parakeet_context utterlane_parakeet_context;
 typedef struct utterlane_parakeet_result utterlane_parakeet_result;
+typedef struct utterlane_parakeet_stream utterlane_parakeet_stream;
 typedef struct utterlane_session utterlane_session;
 typedef struct utterlane_session_result utterlane_session_result;
 typedef struct utterlane_speaker_stream utterlane_speaker_stream;
@@ -69,6 +70,12 @@ const char* utterlane_parakeet_result_token_text(const utterlane_parakeet_result
 int64_t utterlane_parakeet_result_token_t0_cs(const utterlane_parakeet_result* result, int index);
 int64_t utterlane_parakeet_result_token_t1_cs(const utterlane_parakeet_result* result, int index);
 void utterlane_parakeet_result_free(utterlane_parakeet_result* result);
+
+// Incremental live Parakeet stream: encodes overlapping chunks with bounded attention and continuously decodes the accumulated encoder frames. push returns newly committed UTF-8 words (engine-owned, valid until the next push/finish/close on this stream); non-zero final flushes remaining audio and finishes the stream. stable_samples reports the conservative decoded audio end for recovery checkpoints. The caller must not concurrently use the context while the stream is open.
+utterlane_parakeet_stream* utterlane_parakeet_stream_open(utterlane_parakeet_context* context, int att_left, int att_right, int chunk_seconds, int overlap_seconds);
+const char* utterlane_parakeet_stream_push(utterlane_parakeet_stream* stream, const float* pcm, int n_samples, int final);
+int64_t utterlane_parakeet_stream_stable_samples(const utterlane_parakeet_stream* stream);
+void utterlane_parakeet_stream_close(utterlane_parakeet_stream* stream);
 
 // Generic CrispASR session: CPU-only open with an optional explicit backend name and codec companion path set before transcription; segments and words carry centisecond times. The caller owns the input PCM; the engine owns the result until utterlane_session_result_free.
 utterlane_session* utterlane_session_open(const char* model_path, const char* backend_name, const char* codec_path, int threads);

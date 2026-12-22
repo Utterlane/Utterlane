@@ -5,11 +5,11 @@
 #if UTTERLANE_ENGINE_API_VERSION_MAJOR != 1
 #error "Unexpected Utterlane engine API major version"
 #endif
-#if UTTERLANE_ENGINE_API_VERSION_MINOR != 1
+#if UTTERLANE_ENGINE_API_VERSION_MINOR != 2
 #error "Unexpected Utterlane engine API minor version"
 #endif
 
-_Static_assert(UTTERLANE_ENGINE_API_VERSION == ((UINT32_C(1) << 16) | UINT32_C(1)), "API version encoding changed");
+_Static_assert(UTTERLANE_ENGINE_API_VERSION == ((UINT32_C(1) << 16) | UINT32_C(2)), "API version encoding changed");
 _Static_assert((UTTERLANE_ENGINE_REQUIRED_CAPABILITIES & UTTERLANE_ENGINE_CAPABILITY_PARAKEET) != 0, "Parakeet capability missing");
 _Static_assert((UTTERLANE_ENGINE_REQUIRED_CAPABILITIES & UTTERLANE_ENGINE_CAPABILITY_SESSION) != 0, "Session capability missing");
 _Static_assert((UTTERLANE_ENGINE_REQUIRED_CAPABILITIES & UTTERLANE_ENGINE_CAPABILITY_STREAMING_DIARIZATION) != 0, "Diarization capability missing");

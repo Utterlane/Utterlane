@@ -132,6 +132,51 @@ Java_io_github_lrq3000_utterlane_asr_CrispParakeetBackend_decodePreciseNative(
     }
 }
 
+extern "C" JNIEXPORT jlong JNICALL
+Java_io_github_lrq3000_utterlane_asr_CrispParakeetBackend_openStreamNative(
+    JNIEnv* env, jobject, jlong handle, jint left, jint right, jint chunk_seconds, jint overlap_seconds) {
+    auto* context = reinterpret_cast<utterlane_parakeet_context*>(handle);
+    if (!context) { error(env, "Model is closed"); return 0; }
+    utterlane_parakeet_stream* stream = nullptr;
+    try {
+        stream = utterlane_parakeet_stream_open(context, static_cast<int>(left), static_cast<int>(right),
+            static_cast<int>(chunk_seconds), static_cast<int>(overlap_seconds));
+    } catch (const std::exception& e) { error(env, e.what()); }
+    if (!stream && !env->ExceptionCheck()) error(env, engineErrorOr("Native streaming initialization failed"));
+    return reinterpret_cast<jlong>(stream);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_io_github_lrq3000_utterlane_asr_CrispParakeetBackend_pushStreamNative(
+    JNIEnv* env, jobject, jlong stream_handle, jfloatArray audio, jboolean final) {
+    auto* stream = reinterpret_cast<utterlane_parakeet_stream*>(stream_handle);
+    const int count = env->GetArrayLength(audio);
+    if (!stream || count < 0 || count > 192000) {
+        error(env, "Invalid bounded streaming input");
+        return nullptr;
+    }
+    std::vector<float> pcm(static_cast<size_t>(count));
+    if (count > 0) env->GetFloatArrayRegion(audio, 0, count, pcm.data());
+    const char* text = utterlane_parakeet_stream_push(stream, count > 0 ? pcm.data() : nullptr, count, final ? 1 : 0);
+    if (!text) {
+        error(env, engineErrorOr("GGUF streaming transcription failed"));
+        return nullptr;
+    }
+    return utf8(env, text);
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_io_github_lrq3000_utterlane_asr_CrispParakeetBackend_stableStreamNative(
+    JNIEnv*, jobject, jlong stream_handle) {
+    return static_cast<jlong>(utterlane_parakeet_stream_stable_samples(
+        reinterpret_cast<utterlane_parakeet_stream*>(stream_handle)));
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_lrq3000_utterlane_asr_CrispParakeetBackend_closeStreamNative(JNIEnv*, jobject, jlong stream_handle) {
+    if (stream_handle) utterlane_parakeet_stream_close(reinterpret_cast<utterlane_parakeet_stream*>(stream_handle));
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_io_github_lrq3000_utterlane_asr_CrispParakeetBackend_closeNative(JNIEnv*, jobject, jlong handle) {
     if (handle) utterlane_parakeet_close(reinterpret_cast<utterlane_parakeet_context*>(handle));

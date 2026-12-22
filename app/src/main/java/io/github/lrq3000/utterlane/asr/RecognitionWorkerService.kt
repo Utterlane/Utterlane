@@ -24,6 +24,10 @@ internal object RecognitionProtocol {
     const val PRECISE_PUSH = 10
     const val PRECISE_FINISH = 11
     const val PRECISE_CANCEL = 12
+    const val STREAM_BEGIN = 13
+    const val STREAM_PUSH = 14
+    const val STREAM_FINISH = 15
+    const val STREAM_CANCEL = 16
     const val PROCESS_SUFFIX = ":recognition"
     const val MAX_SAMPLES = 192000
     const val MAX_PRECISE_SAMPLES = 19200000
@@ -42,14 +46,20 @@ class RecognitionWorkerService : Service() {
     private class PreciseSession(val chunks: MutableList<ShortArray> = ArrayList(), var samples: Long = 0)
     private val speakerSessions = mutableMapOf<Long, SpeakerSession>()
     private val preciseSessions = mutableMapOf<Long, PreciseSession>()
+    private val streamSessions = mutableMapOf<Long, Long>()
     private var nextPreciseSession = 1L
+    private var nextStreamSession = 1L
     private val messenger by lazy { Messenger(Handler(Looper.getMainLooper()) { message ->
-        if (message.what == RecognitionProtocol.END_SESSION || message.what == RecognitionProtocol.PRECISE_CANCEL) {
+        if (message.what == RecognitionProtocol.END_SESSION || message.what == RecognitionProtocol.PRECISE_CANCEL ||
+            message.what == RecognitionProtocol.STREAM_CANCEL) {
             val session = message.data.getLong("session")
-            val cancelPrecise = message.what == RecognitionProtocol.PRECISE_CANCEL
+            val operation = message.what
             executor.execute {
-                if (cancelPrecise) preciseSessions.remove(session)
-                else speakerSessions.remove(session)?.processor?.close()
+                when (operation) {
+                    RecognitionProtocol.PRECISE_CANCEL -> preciseSessions.remove(session)
+                    RecognitionProtocol.STREAM_CANCEL -> streamSessions.remove(session)?.let { handle -> backend?.cancelStream(handle) }
+                    else -> speakerSessions.remove(session)?.processor?.close()
+                }
             }
             return@Handler true
         }
@@ -78,6 +88,9 @@ class RecognitionWorkerService : Service() {
                         RecognitionProtocol.PRECISE_BEGIN -> beginPrecise()
                         RecognitionProtocol.PRECISE_PUSH -> pushPrecise(data)
                         RecognitionProtocol.PRECISE_FINISH -> finishPrecise(data)
+                        RecognitionProtocol.STREAM_BEGIN -> beginStream()
+                        RecognitionProtocol.STREAM_PUSH -> pushStream(data)
+                        RecognitionProtocol.STREAM_FINISH -> finishStream(data)
                         RecognitionProtocol.SPEAKERS -> speakers(data)
                         RecognitionProtocol.FINISH_SPEAKERS -> finishSpeakers(data)
                         else -> error("Unknown recognition operation")
@@ -200,6 +213,30 @@ class RecognitionWorkerService : Service() {
             putFloatArray("ends", result.ends)
             putString("text", result.text)
         }
+    }
+
+    private fun beginStream(): Bundle {
+        val candidate = checkNotNull(backend) { "Model is not loaded" }
+        val handle = candidate.openStream()
+        val session = nextStreamSession++
+        streamSessions[session] = handle
+        return Bundle().apply { putLong("session", session) }
+    }
+
+    private fun pushStream(data: Bundle): Bundle {
+        val session = data.getLong("session")
+        val handle = streamSessions[session] ?: error("Streaming session is closed")
+        val update = checkNotNull(backend) { "Model is not loaded" }.pushStream(handle, readPcm(data))
+        check(update.text.length <= 128000) { "Transcription result exceeds IPC budget" }
+        return Bundle().apply { putString("text", update.text); putLong("stable", update.stableSamples) }
+    }
+
+    private fun finishStream(data: Bundle): Bundle {
+        val session = data.getLong("session")
+        val handle = streamSessions.remove(session) ?: error("Streaming session is closed")
+        val text = checkNotNull(backend) { "Model is not loaded" }.finishStream(handle)
+        check(text.length <= 128000) { "Transcription result exceeds IPC budget" }
+        return Bundle().apply { putString("text", text) }
     }
 
     private fun decode(data: Bundle): Bundle {
@@ -326,7 +363,15 @@ class RecognitionWorkerService : Service() {
     override fun onDestroy() {
         // No unsafe free concurrent with JNI. Normally the client kills this
         // worker on unload; if Android unbinds it, serialize cleanup after work.
-        executor.execute { speakerSessions.values.forEach { it.processor.close() }; speakerSessions.clear(); preciseSessions.clear(); backend?.close(); backend = null }
+        executor.execute {
+            speakerSessions.values.forEach { it.processor.close() }
+            speakerSessions.clear()
+            preciseSessions.clear()
+            streamSessions.values.forEach { handle -> backend?.cancelStream(handle) }
+            streamSessions.clear()
+            backend?.close()
+            backend = null
+        }
         executor.shutdown()
         super.onDestroy()
     }

@@ -114,6 +114,12 @@ parakeet_result* make_fake_parakeet_result() {
     copy_text(result->tokens[1].text, sizeof(result->tokens[1].text), "llo");
     result->tokens[1].t0 = 25;
     result->tokens[1].t1 = 80;
+    result->words = static_cast<parakeet_word_data*>(std::calloc(1, sizeof(parakeet_word_data)));
+    result->n_words = 1;
+    copy_text(result->words[0].text, sizeof(result->words[0].text), "hello");
+    result->words[0].t0 = 10;
+    result->words[0].t1 = 80;
+    result->words[0].p = 0.9f;
     return result;
 }
 }
@@ -123,6 +129,11 @@ void parakeet_set_att_context(struct parakeet_context* ctx, int left, int right)
     ++g_state.parakeet_att_calls;
     g_state.parakeet_att_left = left;
     g_state.parakeet_att_right = right;
+}
+
+int parakeet_frame_dur_cs(struct parakeet_context* ctx) {
+    (void)ctx;
+    return 8;
 }
 
 float* parakeet_encode(struct parakeet_context* ctx, const float* samples, int n_samples, int* out_T_enc, int* out_d_model) {
@@ -171,6 +182,7 @@ void parakeet_result_free(struct parakeet_result* r) {
     if (!r) return;
     ++g_state.parakeet_result_free_calls;
     std::free(r->tokens);
+    std::free(r->words);
     delete r;
 }
 

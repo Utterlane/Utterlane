@@ -138,6 +138,50 @@ class WorkerRecognitionBackend(
             })
         } catch (_: RemoteException) { /* Worker exit already reclaimed the session. */ }
     }
+
+    override fun openStream(): Long {
+        val snapshot = options
+        val result = request(RecognitionProtocol.STREAM_BEGIN, Bundle(), snapshot.inferenceStallSeconds, snapshot.absoluteOperationSeconds)
+        return result.getLong("session")
+    }
+
+    override fun pushStream(stream: Long, samples: ShortArray): StreamUpdate {
+        val snapshot = options
+        require(samples.isNotEmpty()) { "Streaming audio chunk is empty" }
+        var offset = 0
+        var text = StringBuilder()
+        var stable = 0L
+        while (offset < samples.size) {
+            val end = minOf(offset + RecognitionProtocol.MAX_SAMPLES, samples.size)
+            val result = request(RecognitionProtocol.STREAM_PUSH,
+                pcmBundle(samples.copyOfRange(offset, end)).apply { putLong("session", stream) },
+                snapshot.inferenceStallSeconds, snapshot.absoluteOperationSeconds)
+            val part = result.getString("text").orEmpty()
+            if (part.isNotEmpty()) {
+                if (text.isNotEmpty()) text.append(' ')
+                text.append(part)
+            }
+            stable = maxOf(stable, result.getLong("stable"))
+            offset = end
+        }
+        return StreamUpdate(text.toString(), stable)
+    }
+
+    override fun finishStream(stream: Long): String {
+        val snapshot = options
+        val result = request(RecognitionProtocol.STREAM_FINISH, Bundle().apply { putLong("session", stream) },
+            snapshot.inferenceStallSeconds, snapshot.absoluteOperationSeconds)
+        return result.getString("text").orEmpty()
+    }
+
+    override fun cancelStream(stream: Long) {
+        if (!closed.get()) try {
+            remote?.send(Message.obtain().apply {
+                what = RecognitionProtocol.STREAM_CANCEL
+                data = Bundle().apply { putLong("session", stream) }
+            })
+        } catch (_: RemoteException) { /* Worker exit already reclaimed the session. */ }
+    }
     private fun pcmBundle(samples: ShortArray): Bundle {
         require(samples.size in 1..RecognitionProtocol.MAX_SAMPLES)
         val pcm = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)

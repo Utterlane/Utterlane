@@ -29,6 +29,14 @@ struct FakeEngineState {
     int parakeet_decode_frames_calls = 0;
     int parakeet_decode_frames_T = 0;
     int parakeet_decode_frames_d = 0;
+    int stream_open_calls = 0;
+    int stream_close_calls = 0;
+    int stream_push_calls = 0;
+    int last_stream_chunk_seconds = 0;
+    int last_stream_overlap_seconds = 0;
+    int last_stream_samples = 0;
+    int last_stream_final = -1;
+    int last_stream_sample0 = 0;
     bool fail_parakeet_encode = false;
     bool throw_parakeet_encode = false;
     bool fail_parakeet_decode_frames = false;

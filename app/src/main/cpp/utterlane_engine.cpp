@@ -4,6 +4,7 @@
 #include "nemotron3_diar.h"
 #include "parakeet.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -119,6 +120,30 @@ struct ParakeetAttentionRestore {
 };
 }
 
+struct utterlane_parakeet_stream {
+    parakeet_context* native = nullptr;
+    int sample_rate = 16000;
+    int att_left = 256;
+    int att_right = 256;
+    int chunk_samples = 0;
+    int overlap_samples = 0;
+    int shift_samples = 0;
+    int frame_dur_cs = 8;
+    int overlap_frames = 0;
+    std::vector<float> pcm;
+    std::vector<float> enc;
+    int t_enc_total = 0;
+    int d_model = 0;
+    long long buffer_start = 0;
+    long long encoded_end = 0;
+    long long total_samples = 0;
+    long long stable_end = 0;
+    int chunks = 0;
+    int emitted_words = 0;
+    bool finished = false;
+    std::string output;
+};
+
 struct utterlane_session {
     crispasr_session* native = nullptr;
     utterlane_session_progress_callback callback = nullptr;
@@ -164,6 +189,28 @@ void speaker_work_trampoline(void* user_data, int stage) {
     } catch (...) {
         // A callback must not unwind through the upstream C ABI.
     }
+}
+
+bool stream_encode_chunk(utterlane_parakeet_stream* stream, int count) {
+    int t_enc = 0;
+    int d_model = 0;
+    float* frames = parakeet_encode(stream->native, stream->pcm.data(), count, &t_enc, &d_model);
+    if (!frames || t_enc <= 0 || d_model <= 0) {
+        if (frames) std::free(frames);
+        return false;
+    }
+    std::unique_ptr<float, decltype(&std::free)> owner(frames, std::free);
+    if (stream->d_model == 0) stream->d_model = d_model;
+    else if (stream->d_model != d_model) return false;
+    const int skip = stream->chunks > 0 ? std::min(stream->overlap_frames, t_enc) : 0;
+    const int keep = t_enc - skip;
+    if (keep > 0) {
+        stream->enc.insert(stream->enc.end(), frames + static_cast<std::size_t>(skip) * d_model,
+            frames + static_cast<std::size_t>(skip + keep) * d_model);
+    }
+    stream->t_enc_total += keep;
+    stream->chunks++;
+    return true;
 }
 }
 
@@ -332,6 +379,149 @@ utterlane_parakeet_result* utterlane_parakeet_transcribe_local(
         set_error("Unknown native engine failure");
         return nullptr;
     }
+}
+
+utterlane_parakeet_stream* utterlane_parakeet_stream_open(
+    utterlane_parakeet_context* context, int att_left, int att_right, int chunk_seconds, int overlap_seconds) {
+    try {
+        if (!context || !context->native) {
+            set_error("Model is closed");
+            return nullptr;
+        }
+        if (att_left < 0 || att_right < 0 || chunk_seconds < 2 || chunk_seconds > 30 ||
+            overlap_seconds < 0 || overlap_seconds >= chunk_seconds) {
+            set_error("Invalid streaming runtime options");
+            return nullptr;
+        }
+        auto wrapper = std::make_unique<utterlane_parakeet_stream>();
+        wrapper->native = context->native;
+        wrapper->att_left = att_left;
+        wrapper->att_right = att_right;
+        wrapper->chunk_samples = chunk_seconds * wrapper->sample_rate;
+        wrapper->overlap_samples = overlap_seconds * wrapper->sample_rate;
+        wrapper->shift_samples = wrapper->chunk_samples - wrapper->overlap_samples;
+        const int frame_dur_cs = parakeet_frame_dur_cs(context->native);
+        wrapper->frame_dur_cs = frame_dur_cs > 0 ? frame_dur_cs : 8;
+        wrapper->overlap_frames = static_cast<int>(
+            static_cast<long long>(wrapper->overlap_samples) * 100 /
+            (static_cast<long long>(wrapper->sample_rate) * wrapper->frame_dur_cs));
+        parakeet_set_att_context(context->native, att_left, att_right);
+        clear_error();
+        return wrapper.release();
+    } catch (const std::exception& error) {
+        set_error(error.what());
+        return nullptr;
+    } catch (...) {
+        set_error("Unknown native engine failure");
+        return nullptr;
+    }
+}
+
+const char* utterlane_parakeet_stream_push(
+    utterlane_parakeet_stream* stream, const float* pcm, int n_samples, int final) {
+    try {
+        if (!stream || !stream->native) {
+            set_error("Stream is closed");
+            return nullptr;
+        }
+        if (n_samples < 0 || n_samples > 192000 || (n_samples > 0 && !pcm)) {
+            set_error("Invalid bounded audio input");
+            return nullptr;
+        }
+        if (stream->finished) {
+            set_error("Stream is finished");
+            return nullptr;
+        }
+        stream->output.clear();
+        if (n_samples > 0) {
+            stream->pcm.insert(stream->pcm.end(), pcm, pcm + n_samples);
+            stream->total_samples += n_samples;
+        }
+        bool encoded_any = false;
+        while (true) {
+            const std::size_t available = stream->pcm.size();
+            if (available >= static_cast<std::size_t>(stream->chunk_samples)) {
+                if (!stream_encode_chunk(stream, stream->chunk_samples)) {
+                    set_error("GGUF streaming transcription failed");
+                    return nullptr;
+                }
+                stream->encoded_end = stream->buffer_start + stream->chunk_samples;
+                stream->pcm.erase(stream->pcm.begin(), stream->pcm.begin() + stream->shift_samples);
+                stream->buffer_start += stream->shift_samples;
+                encoded_any = true;
+                continue;
+            }
+            if (final && available > 0 && stream->total_samples > stream->encoded_end) {
+                if (!stream_encode_chunk(stream, static_cast<int>(available))) {
+                    set_error("GGUF streaming transcription failed");
+                    return nullptr;
+                }
+                stream->encoded_end = stream->total_samples;
+                stream->buffer_start = stream->total_samples;
+                stream->pcm.clear();
+                encoded_any = true;
+            }
+            break;
+        }
+        if (final) {
+            stream->pcm.clear();
+            stream->buffer_start = stream->total_samples;
+        }
+        if (encoded_any || final) {
+            if (stream->t_enc_total <= 0 || stream->d_model <= 0) {
+                if (final) stream->stable_end = stream->total_samples;
+                clear_error();
+                return stream->output.c_str();
+            }
+            std::unique_ptr<parakeet_result, decltype(&parakeet_result_free)> result(
+                parakeet_decode_frames(stream->native, stream->enc.data(), stream->t_enc_total, stream->d_model, 0),
+                parakeet_result_free);
+            if (!result || result->n_words < 0 || (result->n_words > 0 && !result->words)) {
+                set_error("GGUF streaming transcription failed");
+                return nullptr;
+            }
+            int64_t cut_cs = INT64_MAX;
+            if (final) {
+                stream->stable_end = stream->total_samples;
+            } else {
+                const long long stable = std::max(0LL, stream->encoded_end - stream->overlap_samples);
+                stream->stable_end = stable;
+                cut_cs = stable * 100 / stream->sample_rate;
+            }
+            int emitted = std::min(stream->emitted_words, result->n_words);
+            for (int index = emitted; index < result->n_words; ++index) {
+                const parakeet_word_data& word = result->words[index];
+                if (!final && word.t1 > cut_cs) break;
+                if (word.text[0] != '\0') {
+                    if (!stream->output.empty()) stream->output.push_back(' ');
+                    stream->output += word.text;
+                }
+                stream->emitted_words = index + 1;
+            }
+        }
+        if (final) stream->finished = true;
+        clear_error();
+        return stream->output.c_str();
+    } catch (const std::exception& error) {
+        set_error(error.what());
+        return nullptr;
+    } catch (...) {
+        set_error("Unknown native engine failure");
+        return nullptr;
+    }
+}
+
+int64_t utterlane_parakeet_stream_stable_samples(const utterlane_parakeet_stream* stream) {
+    return stream ? stream->stable_end : 0;
+}
+
+void utterlane_parakeet_stream_close(utterlane_parakeet_stream* stream) {
+    if (!stream) return;
+    try {
+        if (stream->native) parakeet_set_att_context(stream->native, -1, -1);
+    } catch (...) {
+    }
+    delete stream;
 }
 
 int utterlane_parakeet_result_token_count(const utterlane_parakeet_result* result) {

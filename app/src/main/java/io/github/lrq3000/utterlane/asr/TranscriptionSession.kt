@@ -24,10 +24,13 @@ class TranscriptionSession(
     private val speakerNativeLookahead: Boolean = true,
     private val decodeWindow: (suspend (AudioWindow) -> WindowDecode)? = null,
     private val precise: PreciseRecognition? = null,
+    private val streaming: ContinuousRecognition? = null,
 ) : java.io.Closeable {
     private var speakerText = if (decodeSpeakers != null && speakerRequested == null) SpeakerText(corrections, speakerLabel) else null
     private val seam = SeamReconciler()
     private var preciseSamples = 0L
+    private var streamingSamples = 0L
+    private var streamingStable = 0L
     private var newParagraph = false
     private var bypassReported = false
     // Punctuation-only speaker output has no header. This records a committed
@@ -40,7 +43,7 @@ class TranscriptionSession(
         onProcessed(window.ownedEnd, (System.nanoTime() - started) / 1000000)
         Log.i("TranscriptionSession", "Segment ${window.ownedStart}..${window.ownedEnd}; input=${window.samples.size}; completed=${store.segments}")
     }
-    private val segmenter: AudioSegmenter? = if (precise == null) AudioSegmenter(flushPendingOnFinish = decodeSpeakers != null, options = options) { window ->
+    private val segmenter: AudioSegmenter? = if (precise == null && streaming == null) AudioSegmenter(flushPendingOnFinish = decodeSpeakers != null, options = options) { window ->
         if (!mayContinue()) return@AudioSegmenter
         val started = System.nanoTime()
         switchSpeakerMode()
@@ -85,6 +88,25 @@ class TranscriptionSession(
     suspend fun accept(samples: ShortArray) {
         check(!closed.get()) { "Transcription session is closed" }
         if (!mayContinue()) return
+        if (streaming != null) {
+            if (samples.isEmpty()) return
+            switchSpeakerMode()
+            if (!mayContinue()) return
+            val started = System.nanoTime()
+            val update = streaming.accept(samples)
+            if (!mayContinue()) return
+            streamingSamples += samples.size
+            if (update.text.isNotBlank()) {
+                emit(corrections.accept(update.text), false)
+                if (!mayContinue()) return
+            }
+            if (update.stableSamples > streamingStable) {
+                streamingStable = update.stableSamples
+                onProcessed(streamingStable, (System.nanoTime() - started) / 1000000)
+            }
+            currentCoroutineContext().ensureActive()
+            return
+        }
         if (precise != null) {
             val started = System.nanoTime()
             precise.accept(samples)
@@ -117,6 +139,21 @@ class TranscriptionSession(
                 finished = true
                 return
             }
+            if (streaming != null) {
+                onFinalizing(false)
+                if (!mayContinue()) return
+                val started = System.nanoTime()
+                val text = streaming.finish()
+                if (!mayContinue()) return
+                if (text.isNotBlank()) emit(corrections.accept(text), false)
+                if (!mayContinue()) return
+                drainMode()
+                if (!mayContinue()) return
+                if (streamingSamples > streamingStable) streamingStable = streamingSamples
+                onProcessed(streamingStable, (System.nanoTime() - started) / 1000000)
+                finished = true
+                return
+            }
             checkNotNull(segmenter).finish()
             if (!mayContinue()) return
             onFinalizing(hasSpeakerFinalization)
@@ -128,12 +165,22 @@ class TranscriptionSession(
     }
     override fun close() {
         if (closed.compareAndSet(false, true)) {
-            try { precise?.close() } finally { onClosed() }
+            try {
+                streaming?.close()
+                precise?.close()
+            } finally { onClosed() }
         }
     }
 
     private suspend fun switchSpeakerMode() {
         val requested = speakerRequested?.invoke() ?: return
+        if (streaming != null) {
+            if (requested && !bypassReported) {
+                bypassReported = true
+                onSpeakersBypassed()
+            }
+            return
+        }
         if (decodeSpeakers == null || requested == (speakerText != null)) return
         if (requested && !speakerStart()) return
         if (!mayContinue()) return

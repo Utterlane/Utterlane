@@ -7,6 +7,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
 int g_checks = 0;
@@ -31,9 +32,9 @@ std::string last_error() {
 
 void test_version_and_compatibility_contract() {
     fake_reset();
-    const uint32_t expected_version = (UINT32_C(1) << 16) | UINT32_C(1);
+    const uint32_t expected_version = (UINT32_C(1) << 16) | UINT32_C(2);
     CHECK(UTTERLANE_ENGINE_API_VERSION_MAJOR == 1);
-    CHECK(UTTERLANE_ENGINE_API_VERSION_MINOR == 1);
+    CHECK(UTTERLANE_ENGINE_API_VERSION_MINOR == 2);
     CHECK(UTTERLANE_ENGINE_API_VERSION == expected_version);
     CHECK(utterlane_engine_api_version() == expected_version);
     const uint64_t required = UTTERLANE_ENGINE_REQUIRED_CAPABILITIES;
@@ -65,14 +66,14 @@ void test_version_and_compatibility_contract() {
     CHECK(utterlane_engine_check_compatibility(wrong_major, required, error_buffer, sizeof(error_buffer)) ==
           UTTERLANE_ENGINE_ERR_INCOMPATIBLE_API);
     CHECK(contains(error_buffer, "required 2.0"));
-    CHECK(contains(error_buffer, "runtime 1.1"));
+    CHECK(contains(error_buffer, "runtime 1.2"));
     CHECK(last_error() == error_buffer);
 
-    const uint32_t newer_minor = (UINT32_C(1) << 16) | UINT32_C(2);
+    const uint32_t newer_minor = (UINT32_C(1) << 16) | UINT32_C(3);
     CHECK(utterlane_engine_check_compatibility(newer_minor, required, error_buffer, sizeof(error_buffer)) ==
           UTTERLANE_ENGINE_ERR_INCOMPATIBLE_API);
-    CHECK(contains(error_buffer, "required 1.2"));
-    CHECK(contains(error_buffer, "runtime 1.1"));
+    CHECK(contains(error_buffer, "required 1.3"));
+    CHECK(contains(error_buffer, "runtime 1.2"));
 
     const uint64_t missing = UINT64_C(1) << 40;
     error_buffer[0] = '\0';
@@ -273,6 +274,53 @@ void test_parakeet_local_surface() {
     CHECK(utterlane_parakeet_transcribe_local(context, pcm, 3, 256, 256, nullptr, nullptr) == nullptr);
     CHECK(last_error() == "upstream parakeet decode failed");
     CHECK(fake_state().parakeet_att_left == -1);
+    utterlane_parakeet_close(context);
+}
+
+void test_parakeet_stream_surface() {
+    fake_reset();
+    utterlane_parakeet_context* context = utterlane_parakeet_open("parakeet.gguf", 4);
+    CHECK(context != nullptr);
+    utterlane_parakeet_stream* stream = utterlane_parakeet_stream_open(context, 256, 256, 2, 1);
+    CHECK(stream != nullptr);
+    CHECK(fake_state().parakeet_att_calls == 1);
+    CHECK(fake_state().parakeet_att_left == 256);
+    CHECK(fake_state().parakeet_att_right == 256);
+    std::vector<float> chunk(16000, 0.25f);
+    CHECK(utterlane_parakeet_stream_push(nullptr, chunk.data(), 16000, 0) == nullptr);
+    CHECK(utterlane_parakeet_stream_push(stream, nullptr, 16000, 0) == nullptr);
+    CHECK(utterlane_parakeet_stream_push(stream, chunk.data(), -1, 0) == nullptr);
+    CHECK(utterlane_parakeet_stream_push(stream, chunk.data(), 192001, 0) == nullptr);
+    CHECK(std::strcmp(utterlane_parakeet_stream_push(stream, chunk.data(), 16000, 0), "") == 0);
+    CHECK(utterlane_parakeet_stream_stable_samples(stream) == 0);
+    CHECK(fake_state().parakeet_encode_calls == 0);
+    CHECK(std::strcmp(utterlane_parakeet_stream_push(stream, chunk.data(), 16000, 0), "hello") == 0);
+    CHECK(utterlane_parakeet_stream_stable_samples(stream) == 16000);
+    CHECK(fake_state().parakeet_encode_calls == 1);
+    CHECK(fake_state().parakeet_decode_frames_calls == 1);
+    const char* tail = utterlane_parakeet_stream_push(stream, nullptr, 0, 1);
+    CHECK(tail != nullptr && std::strcmp(tail, "") == 0);
+    CHECK(utterlane_parakeet_stream_stable_samples(stream) == 32000);
+    CHECK(utterlane_parakeet_stream_push(stream, chunk.data(), 16000, 0) == nullptr);
+    CHECK(last_error() == "Stream is finished");
+    utterlane_parakeet_stream_close(stream);
+    CHECK(fake_state().parakeet_att_left == -1);
+    CHECK(fake_state().parakeet_att_right == -1);
+
+    CHECK(utterlane_parakeet_stream_open(nullptr, 256, 256, 2, 1) == nullptr);
+    CHECK(utterlane_parakeet_stream_open(context, -1, 256, 2, 1) == nullptr);
+    CHECK(last_error() == "Invalid streaming runtime options");
+    CHECK(utterlane_parakeet_stream_open(context, 256, 256, 1, 0) == nullptr);
+    CHECK(utterlane_parakeet_stream_open(context, 256, 256, 2, 2) == nullptr);
+    fake_state().fail_parakeet_encode = true;
+    stream = utterlane_parakeet_stream_open(context, 256, 256, 2, 1);
+    CHECK(stream != nullptr);
+    CHECK(utterlane_parakeet_stream_push(stream, chunk.data(), 32000 / 2, 0) != nullptr);
+    CHECK(utterlane_parakeet_stream_push(stream, chunk.data(), 16000, 0) == nullptr);
+    CHECK(last_error() == "GGUF streaming transcription failed");
+    utterlane_parakeet_stream_close(stream);
+    CHECK(fake_state().parakeet_att_left == -1);
+    utterlane_parakeet_stream_close(nullptr);
     utterlane_parakeet_close(context);
 }
 
@@ -566,6 +614,7 @@ int main() {
         test_null_and_invalid_arguments();
         test_parakeet_surface();
         test_parakeet_local_surface();
+        test_parakeet_stream_surface();
         test_session_surface();
         test_speaker_surface();
     } catch (const std::exception& error) {

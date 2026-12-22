@@ -26,6 +26,10 @@ interface RecognitionBackend : Closeable {
     fun pushPrecise(session: Long, samples: ShortArray): Unit = error("This model does not support Precise transcription")
     fun finishPrecise(session: Long): WindowResult = error("This model does not support Precise transcription")
     fun cancelPrecise(session: Long) {}
+    fun openStream(): Long = error("This model does not support native streaming")
+    fun pushStream(stream: Long, samples: ShortArray): StreamUpdate = error("This model does not support native streaming")
+    fun finishStream(stream: Long): String = error("This model does not support native streaming")
+    fun cancelStream(stream: Long) {}
     fun transcribeSpeakers(sessionId: Long, window: AudioWindow, count: Int, options: RuntimeOptions = RuntimeOptions()): List<SpeechSpan> = error("This backend does not support streaming diarization")
     /** Drain existing speaker state only; never recognize or load a model at EOF. */
     fun finishSpeakers(sessionId: Long, options: RuntimeOptions = RuntimeOptions()): List<SpeechSpan> = emptyList()
