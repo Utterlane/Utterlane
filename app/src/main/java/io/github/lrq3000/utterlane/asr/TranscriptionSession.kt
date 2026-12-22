@@ -100,8 +100,11 @@ class TranscriptionSession(
                 emit(corrections.accept(update.text), false)
                 if (!mayContinue()) return
             }
-            if (update.stableSamples > streamingStable) {
-                streamingStable = update.stableSamples
+            // A faulty or version-mismatched stream adapter must not make recovery
+            // checkpoint beyond audio this session actually accepted.
+            val stable = update.stableSamples.coerceIn(0L, streamingSamples)
+            if (stable > streamingStable) {
+                streamingStable = stable
                 onProcessed(streamingStable, (System.nanoTime() - started) / 1000000)
             }
             currentCoroutineContext().ensureActive()

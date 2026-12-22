@@ -55,6 +55,8 @@ adb -s YOUR_DEVICE_SERIAL shell am instrument -w \
   io.github.lrq3000.utterlane.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
+The model-free core regression gate for transcription and speaker labeling is part of both commands. The Python suite includes the benchmark seam/segmenter mirror, the 20/30-second diagnostic stream probe plan and facade stream geometry checks in `tools/tests/test_transcription_quality_probe.py` and `tools/tests/test_crisp_engine_facade.py`; the JVM suite includes `CoreTranscriptionRegressionTest`, `SeamReconcilerTest`, `AudioSegmenterPauseTest`, `PreciseRecognitionTest`, `ContinuousRecognitionTest`, the `Diarized*`/`SpeakerTimelineTest` suites and existing long-session pipeline tests. Add a short, non-redundant regression test for every accuracy, speed or robustness behavior change; keep model-backed probes in the benchmark/QA tools.
+
 Integration tests involving recognition require the appropriate local models
 and speech fixtures; see the [QA notes](qa/README.md). Use normal incremental
 builds rather than clearing build caches for every test run.

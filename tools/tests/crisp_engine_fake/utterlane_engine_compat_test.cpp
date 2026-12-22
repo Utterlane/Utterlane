@@ -1,6 +1,7 @@
 #include "utterlane_engine.h"
 #include "fake_upstream.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -324,6 +325,55 @@ void test_parakeet_stream_surface() {
     utterlane_parakeet_close(context);
 }
 
+void test_parakeet_stream_probe_schedule() {
+    // The fix-4 diagnostic probe must request the full 20 s or 30 s chunk and
+    // carry exactly 2 s of overlap. The fake encoder reports the first sample
+    // of each encoded chunk, so the second encode proves the overlap shift.
+    const struct {
+        int chunk_seconds;
+        int overlap_seconds;
+    } cases[] = {{20, 2}, {30, 2}};
+    for (const auto& probe : cases) {
+        fake_reset();
+        utterlane_parakeet_context* context = utterlane_parakeet_open("parakeet.gguf", 4);
+        CHECK(context != nullptr);
+        utterlane_parakeet_stream* stream =
+            utterlane_parakeet_stream_open(context, 256, 256, probe.chunk_seconds, probe.overlap_seconds);
+        CHECK(stream != nullptr);
+        std::vector<float> block(16000);
+        for (int second = 0; second < probe.chunk_seconds; ++second) {
+            std::fill(block.begin(), block.end(), static_cast<float>(second));
+            CHECK(utterlane_parakeet_stream_push(stream, block.data(), 16000, 0) != nullptr);
+            const int expected_encodes = second + 1 == probe.chunk_seconds ? 1 : 0;
+            CHECK(fake_state().parakeet_encode_calls == expected_encodes);
+        }
+        CHECK(fake_state().parakeet_encode_samples == probe.chunk_seconds * 16000);
+        CHECK(std::fabs(fake_state().parakeet_encode_sample0) < 0.0001f);
+        const int shift_seconds = probe.chunk_seconds - probe.overlap_seconds;
+        for (int offset = 0; offset < shift_seconds; ++offset) {
+            std::fill(block.begin(), block.end(), static_cast<float>(probe.chunk_seconds + offset));
+            CHECK(utterlane_parakeet_stream_push(stream, block.data(), 16000, 0) != nullptr);
+            const int expected_encodes = offset + 1 == shift_seconds ? 2 : 1;
+            CHECK(fake_state().parakeet_encode_calls == expected_encodes);
+        }
+        CHECK(fake_state().parakeet_encode_samples == probe.chunk_seconds * 16000);
+        CHECK(std::fabs(fake_state().parakeet_encode_sample0 - static_cast<float>(shift_seconds)) < 0.0001f);
+        utterlane_parakeet_stream_close(stream);
+        CHECK(fake_state().parakeet_att_left == -1);
+        CHECK(fake_state().parakeet_att_right == -1);
+        utterlane_parakeet_close(context);
+    }
+
+    fake_reset();
+    utterlane_parakeet_context* context = utterlane_parakeet_open("parakeet.gguf", 4);
+    CHECK(context != nullptr);
+    CHECK(utterlane_parakeet_stream_open(context, 256, 256, 31, 2) == nullptr);
+    CHECK(last_error() == "Invalid streaming runtime options");
+    CHECK(utterlane_parakeet_stream_open(context, 256, 256, 20, 20) == nullptr);
+    CHECK(last_error() == "Invalid streaming runtime options");
+    utterlane_parakeet_close(context);
+}
+
 struct ProgressObserver {
     int calls = 0;
     int last_processed = 0;
@@ -615,6 +665,7 @@ int main() {
         test_parakeet_surface();
         test_parakeet_local_surface();
         test_parakeet_stream_surface();
+        test_parakeet_stream_probe_schedule();
         test_session_surface();
         test_speaker_surface();
     } catch (const std::exception& error) {

@@ -80,6 +80,61 @@ class Window:
     audio_end: int
 
 
+@dataclasses.dataclass(frozen=True)
+class StreamProbeWindow:
+    """One encoded audio window planned by the native overlapping stream.
+
+    ``encode_start..encode_end`` is the audio passed to ``parakeet_encode``.
+    ``owned_start..owned_end`` is the range whose encoder frames are kept
+    after the overlap skip; adjacent windows therefore share exactly
+    ``overlap_seconds`` of encoded audio without duplicating owned frames.
+    """
+    encode_start: int
+    encode_end: int
+    owned_start: int
+    owned_end: int
+
+
+# Diagnostic probe variants requested for the fix-4 investigation. Long
+# context (20 or 30 seconds) avoids the documented short-chunk collapse of the
+# multilingual Parakeet v3 encoder while the two-second overlap supplies seam
+# context for the continuous decoder.
+PROBE_VARIANTS = {"stream_probe20": (20, 2), "stream_probe30": (30, 2)}
+
+
+def stream_probe_windows(total_samples: int, chunk_seconds: int, overlap_seconds: int,
+                         sample_rate: int = SAMPLE_RATE) -> list[StreamProbeWindow]:
+    """Mirror the native stream's chunk scheduling without loading a model.
+
+    The real engine encodes a full chunk whenever its retained buffer reaches
+    ``chunk_seconds`` and then discards ``overlap_seconds`` from the buffer
+    start. A final partial chunk is encoded only when it contains audio beyond
+    the previous encoded end, so an exact end inside the overlap does not
+    create a tiny duplicate window.
+    """
+    if not 20 <= chunk_seconds <= 30:
+        raise ValueError("Diagnostic probe chunks must be between 20 and 30 seconds")
+    if overlap_seconds < 0 or overlap_seconds >= chunk_seconds:
+        raise ValueError("Diagnostic probe overlap must be non-negative and shorter than the chunk")
+    if total_samples <= 0 or sample_rate <= 0:
+        raise ValueError("Audio sample count and sample rate must be positive")
+    chunk_samples = chunk_seconds * sample_rate
+    shift_samples = (chunk_seconds - overlap_seconds) * sample_rate
+    windows: list[StreamProbeWindow] = []
+    buffer_start = 0
+    encoded_end = 0
+    while total_samples - buffer_start >= chunk_samples:
+        encode_end = buffer_start + chunk_samples
+        owned_start = windows[-1].owned_end if windows else 0
+        windows.append(StreamProbeWindow(buffer_start, encode_end, owned_start, encode_end))
+        encoded_end = encode_end
+        buffer_start += shift_samples
+    if total_samples > encoded_end:
+        owned_start = windows[-1].owned_end if windows else 0
+        windows.append(StreamProbeWindow(buffer_start, total_samples, owned_start, total_samples))
+    return windows
+
+
 class AudioSegmenter:
     """Python mirror of io.github.lrq3000.utterlane.asr.AudioSegmenter."""
 
@@ -270,8 +325,10 @@ class FacadeEngine:
             raise RuntimeError(self.last_error())
         return self._collect_result(result), elapsed
 
-    def transcribe_stream(self, pcm, push_samples: int = 16000):
-        stream = self.lib.utterlane_parakeet_stream_open(self.context, 256, 256, 6, 2)
+    def transcribe_stream(self, pcm, push_samples: int = 16000, chunk_seconds: int = 6,
+                          overlap_seconds: int = 2):
+        stream = self.lib.utterlane_parakeet_stream_open(
+            self.context, 256, 256, chunk_seconds, overlap_seconds)
         if not stream:
             raise RuntimeError(self.last_error())
         pieces = []
@@ -313,6 +370,7 @@ class FacadeEngine:
             self.lib.utterlane_parakeet_stream_close(stream)
         transcript = " ".join(piece.strip() for piece in pieces if piece.strip())
         return ({"transcript": transcript, "pushes": pushes, "push_samples": push_samples,
+                 "chunk_seconds": chunk_seconds, "overlap_seconds": overlap_seconds,
                  "stable_samples": int(stable), "first_text_s": first_text_s,
                  "first_text_sample": first_text_sample, "first_text_stable_samples": first_text_stable}, push_s)
 
@@ -720,17 +778,29 @@ def main() -> int:
                         summary["variants"][name] = entry
                     finally:
                         precise_engine.close()
-            elif name == "fix4_stream":
+            elif name == "fix4_stream" or name in PROBE_VARIANTS:
                 if args.facade_dll is None:
-                    parser.error("fix4_stream requires --facade-dll")
+                    parser.error(f"{name} requires --facade-dll")
+                chunk_seconds, overlap_seconds = PROBE_VARIANTS.get(name, (6, 2))
                 facade_engine = FacadeEngine(args.facade_dll, args.model, args.threads)
                 try:
-                    update, push_s = facade_engine.transcribe_stream(pcm)
+                    update, push_s = facade_engine.transcribe_stream(
+                        pcm, chunk_seconds=chunk_seconds, overlap_seconds=overlap_seconds)
                     text = update.pop("transcript")
                     entry = {"load_s": facade_engine.load_s, "new_inference_s": push_s,
                              "new_calls": update["pushes"], "calls": update["pushes"],
-                             "total_calls": update["pushes"], "stream_update": update, "transcript": text,
+                             "total_calls": update["pushes"],
+                             "stream_config": {"chunk_seconds": chunk_seconds,
+                                               "overlap_seconds": overlap_seconds},
+                             "stream_update": update, "transcript": text,
                              "transcript_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
+                    if name in PROBE_VARIANTS:
+                        windows = stream_probe_windows(len(pcm), chunk_seconds, overlap_seconds)
+                        entry["probe_plan"] = {
+                            "encoded_windows": len(windows),
+                            "encoded_audio_seconds": sum(w.encode_end - w.encode_start for w in windows) / SAMPLE_RATE,
+                            "owned_audio_seconds": sum(w.owned_end - w.owned_start for w in windows) / SAMPLE_RATE,
+                        }
                     entry.update(score(reference_text, text))
                     summary["variants"][name] = entry
                 finally:

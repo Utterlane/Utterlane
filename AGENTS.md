@@ -93,6 +93,19 @@ rm fdroiddata/unsigned/io.github.lrq3000.utterlane_3.apk
 rm fdroiddata/unsigned/io.github.lrq3000.utterlane_3_src.tar.gz
 ```
 
+### Core Regression Tests and CI Gate
+
+Every new non-redundant, short unit test for core transcription and speaker-labeling behavior belongs in the automated suite. Cover accuracy (seam ownership, adaptive pause cuts, Precise mode, dictionary corrections, streamed committed text), speed (bounded window and context work, one decode per window, no repeated whole-history decode, the 20/30-second diagnostic stream probe plan), and robustness (cancellation or failure fallback, malformed native results and speaker probabilities, stable-frontier clamping) for both speech recognition and speaker diarization. Prefer deterministic synthetic PCM, token fixtures and fake engines in the default suite; do not require model weights, a device or network access for unit tests. Add to an existing test class only when the case is genuinely new; create a focused test file for a missing contract instead of duplicating coverage.
+
+Required local checks before merging a PR or preparing a release:
+
+```bash
+python tools/run_python_tests.py
+./gradlew testDebugUnitTest assembleDebug
+```
+
+On Windows use `gradlew.bat`. GitHub Actions runs these gates on pull requests, pushes and releases: `.github/workflows/build_apk.yml` runs the Python and JVM regression suites on every push, pull request and release event, while `.github/workflows/android.yml` runs them in the debug build and before the signed tag release. Do not merge a PR or create a release with a failing Python or JVM test step. The core model-free suites include `CoreTranscriptionRegressionTest`, `SeamReconcilerTest`, `AudioSegmenterPauseTest`, `PreciseRecognitionTest`, `ContinuousRecognitionTest`, `DiarizedWindowProcessorTest`, `DiarizedWindowProcessorOverlapTest`, `DiarizationParityTest`, `DiarizationReferenceShapeTest`, `SpeakerTimelineTest`, `tools/tests/test_transcription_quality_probe.py` and `tools/tests/test_crisp_engine_facade.py`. Model-backed accuracy or device measurements remain separate QA or benchmark runs under `benchmarks/transcription_quality/` and `tools/qa/`; do not present them as unit tests or skip the model-free gate in their favor.
+
 ### Worktree and Build Artifact Hygiene
 
 Disk growth in this repository comes mainly from per-worktree build state and agent QA scratch, not from Git history. The 2026-12 cleanup removed about 32 GB of generated build state and QA scratch, and the 53 worktrees themselves fell to 0.64 GB after their outputs were removed. Treat `app/build`, `app/.cxx`, `.native-cache`, `transcribe-native/.cxx`, and duplicate `app/libs` AARs as disposable generated state, not as authored work.
