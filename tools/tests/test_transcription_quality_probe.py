@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import pathlib
 import sys
+import time
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -118,6 +119,32 @@ class BenchmarkMirrorContractTest(unittest.TestCase):
         self.assertEqual([], boundary["lowercase_after_stop"])
         lower = self.benchmark.score("Alpha beta. Gamma", "Alpha beta. gamma")
         self.assertEqual(["gamma"], lower["lowercase_after_stop"])
+
+    def test_elapsed_seconds_keeps_wall_and_cpu_values_with_plain_float_fallback(self):
+        elapsed = self.benchmark.ElapsedSeconds(2.5, 1.25)
+        self.assertEqual(2.5, float(elapsed))
+        self.assertEqual(2.5, elapsed.wall_s)
+        self.assertEqual(1.25, elapsed.cpu_s)
+        self.assertEqual(0.5, self.benchmark._cpu_seconds(0.5))
+
+    def test_transcribe_windows_accumulates_process_cpu_time_separately_from_wall(self):
+        benchmark = self.benchmark
+
+        class FakeWindowEngine:
+            def transcribe(self, _pcm, _start, _end):
+                return {"tokens": [], "timestamps": [], "ends": []}, benchmark.ElapsedSeconds(0.4, 0.15)
+
+        window = benchmark.Window(0, 0, 16000, True, 16000)
+        _, elapsed, calls = benchmark.transcribe_windows(FakeWindowEngine(), [0] * 16000, [window])
+        self.assertEqual(1, calls)
+        self.assertAlmostEqual(0.4, float(elapsed))
+        self.assertAlmostEqual(0.15, elapsed.cpu_s)
+
+    def test_timed_call_excludes_sleep_from_process_cpu_time(self):
+        value, elapsed = self.benchmark.timed_call(lambda: time.sleep(0.03) or "result")
+        self.assertEqual("result", value)
+        self.assertGreaterEqual(float(elapsed), 0.02)
+        self.assertLess(elapsed.cpu_s, float(elapsed) / 2)
 
 
 class StreamProbePlanTest(unittest.TestCase):
