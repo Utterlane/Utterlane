@@ -54,6 +54,39 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+class ElapsedSeconds(float):
+    """Wall-clock duration that also carries measured process CPU time.
+
+    The float value remains wall-clock seconds so existing callers and JSON
+    output stay compatible. ``cpu_s`` holds user plus system CPU time consumed
+    by this process across all threads during the same call. Shared-host load
+    from other applications, agents or virtual-machine guests can inflate the
+    wall value without changing ``cpu_s``, so speed comparisons use ``cpu_s``
+    and keep wall seconds as a separate latency observation.
+    """
+
+    def __new__(cls, wall_s: float, cpu_s: float | None = None):
+        instance = super().__new__(cls, wall_s)
+        instance.wall_s = float(wall_s)
+        instance.cpu_s = float(wall_s if cpu_s is None else cpu_s)
+        return instance
+
+
+def _cpu_seconds(elapsed: float) -> float:
+    """Return process CPU seconds, tolerating plain-float synthetic test doubles."""
+    return float(getattr(elapsed, "cpu_s", elapsed))
+
+
+def timed_call(call):
+    """Run a native operation and measure wall-clock and process CPU time together."""
+    cpu_started = time.process_time()
+    wall_started = time.perf_counter()
+    result = call()
+    wall_s = time.perf_counter() - wall_started
+    cpu_s = time.process_time() - cpu_started
+    return result, ElapsedSeconds(wall_s, cpu_s)
+
+
 def decode_pcm(audio: Path, ffmpeg: str) -> tuple[array.array, dict]:
     command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(audio),
                "-ar", str(SAMPLE_RATE), "-ac", "1", "-f", "s16le", "-acodec", "pcm_s16le", "-"]
@@ -277,9 +310,9 @@ class FacadeEngine:
         lib.utterlane_parakeet_stream_stable_samples.restype = ctypes.c_int64
         lib.utterlane_parakeet_stream_close.argtypes = [ctypes.c_void_p]
         lib.utterlane_engine_last_error.restype = ctypes.c_char_p
-        started = time.perf_counter()
-        self.context = lib.utterlane_parakeet_open(str(model).encode(), threads)
-        self.load_s = time.perf_counter() - started
+        self.context, elapsed = timed_call(lambda: lib.utterlane_parakeet_open(str(model).encode(), threads))
+        self.load_s = float(elapsed)
+        self.load_cpu_s = _cpu_seconds(elapsed)
         if not self.context:
             error = lib.utterlane_engine_last_error()
             raise RuntimeError(error.decode("utf-8", "replace") if error else "facade model initialization failed")
@@ -308,19 +341,17 @@ class FacadeEngine:
         if offset_cs != 0:
             raise RuntimeError("facade transcribe does not expose a custom time offset")
         values = (ctypes.c_float * (end - start))(*(pcm[i] / 32768.0 for i in range(start, end)))
-        started = time.perf_counter()
-        result = self.lib.utterlane_parakeet_transcribe(self.context, values, end - start)
-        elapsed = time.perf_counter() - started
+        result, elapsed = timed_call(
+            lambda: self.lib.utterlane_parakeet_transcribe(self.context, values, end - start))
         if not result:
             raise RuntimeError(self.last_error())
         return self._collect_result(result), elapsed
 
     def transcribe_precise(self, pcm, att_left: int, att_right: int):
         values = (ctypes.c_float * len(pcm))(*(sample / 32768.0 for sample in pcm))
-        started = time.perf_counter()
-        result = self.lib.utterlane_parakeet_transcribe_local(
-            self.context, values, len(pcm), att_left, att_right, None, None)
-        elapsed = time.perf_counter() - started
+        result, elapsed = timed_call(
+            lambda: self.lib.utterlane_parakeet_transcribe_local(
+                self.context, values, len(pcm), att_left, att_right, None, None))
         if not result:
             raise RuntimeError(self.last_error())
         return self._collect_result(result), elapsed
@@ -334,8 +365,10 @@ class FacadeEngine:
         pieces = []
         stable = 0
         pushes = 0
-        push_s = 0.0
+        push_wall_s = 0.0
+        push_cpu_s = 0.0
         first_text_s = None
+        first_text_cpu_s = None
         first_text_sample = None
         first_text_stable = None
         started = time.perf_counter()
@@ -343,9 +376,10 @@ class FacadeEngine:
             for offset in range(0, len(pcm), push_samples):
                 end = min(offset + push_samples, len(pcm))
                 values = (ctypes.c_float * (end - offset))(*(pcm[i] / 32768.0 for i in range(offset, end)))
-                t0 = time.perf_counter()
-                text = self.lib.utterlane_parakeet_stream_push(stream, values, end - offset, 0)
-                push_s += time.perf_counter() - t0
+                text, elapsed = timed_call(
+                    lambda: self.lib.utterlane_parakeet_stream_push(stream, values, end - offset, 0))
+                push_wall_s += float(elapsed)
+                push_cpu_s += _cpu_seconds(elapsed)
                 pushes += 1
                 if text is None:
                     raise RuntimeError(self.last_error())
@@ -355,11 +389,13 @@ class FacadeEngine:
                     pieces.append(value)
                     if first_text_s is None:
                         first_text_s = time.perf_counter() - started
+                        first_text_cpu_s = push_cpu_s
                         first_text_sample = end
                         first_text_stable = int(stable)
-            t0 = time.perf_counter()
-            tail = self.lib.utterlane_parakeet_stream_push(stream, None, 0, 1)
-            push_s += time.perf_counter() - t0
+            tail, elapsed = timed_call(
+                lambda: self.lib.utterlane_parakeet_stream_push(stream, None, 0, 1))
+            push_wall_s += float(elapsed)
+            push_cpu_s += _cpu_seconds(elapsed)
             if tail is None:
                 raise RuntimeError(self.last_error())
             value = tail.decode("utf-8", "replace")
@@ -369,10 +405,13 @@ class FacadeEngine:
         finally:
             self.lib.utterlane_parakeet_stream_close(stream)
         transcript = " ".join(piece.strip() for piece in pieces if piece.strip())
+        elapsed = ElapsedSeconds(push_wall_s, push_cpu_s)
         return ({"transcript": transcript, "pushes": pushes, "push_samples": push_samples,
                  "chunk_seconds": chunk_seconds, "overlap_seconds": overlap_seconds,
                  "stable_samples": int(stable), "first_text_s": first_text_s,
-                 "first_text_sample": first_text_sample, "first_text_stable_samples": first_text_stable}, push_s)
+                 "first_text_cpu_s": first_text_cpu_s,
+                 "first_text_sample": first_text_sample, "first_text_stable_samples": first_text_stable,
+                 "push_wall_s": push_wall_s, "push_cpu_s": push_cpu_s}, elapsed)
 
     def close(self) -> None:
         if self.context:
@@ -403,9 +442,10 @@ class Engine:
             os.environ.pop("CRISPASR_PARAKEET_ATT_CONTEXT", None)
         else:
             os.environ["CRISPASR_PARAKEET_ATT_CONTEXT"] = f"{local_attention[0]},{local_attention[1]}"
-        started = time.perf_counter()
-        self.context = lib.crispasr_parakeet_init(str(model).encode(), threads, 1)
-        self.load_s = time.perf_counter() - started
+        self.context, elapsed = timed_call(
+            lambda: lib.crispasr_parakeet_init(str(model).encode(), threads, 1))
+        self.load_s = float(elapsed)
+        self.load_cpu_s = _cpu_seconds(elapsed)
         os.environ.pop("CRISPASR_PARAKEET_ATT_CONTEXT", None)
         if not self.context:
             raise RuntimeError("parakeet model initialization failed")
@@ -413,9 +453,8 @@ class Engine:
     def transcribe(self, pcm, start: int, end: int, offset_cs: int = 0):
         n = end - start
         values = (ctypes.c_float * n)(*(pcm[i] / 32768.0 for i in range(start, end)))
-        started = time.perf_counter()
-        result = self.lib.crispasr_parakeet_transcribe(self.context, values, n, offset_cs)
-        elapsed = time.perf_counter() - started
+        result, elapsed = timed_call(
+            lambda: self.lib.crispasr_parakeet_transcribe(self.context, values, n, offset_cs))
         if not result:
             raise RuntimeError("parakeet transcription failed")
         count = self.lib.crispasr_parakeet_result_n_tokens(result)
@@ -549,7 +588,8 @@ def schedule(pcm, adaptive: bool) -> list[Window]:
 
 def transcribe_windows(engine: Engine, pcm, windows: list[Window], cache: dict | None = None):
     results = []
-    new_s = 0.0
+    new_wall_s = 0.0
+    new_cpu_s = 0.0
     new_calls = 0
     for index, window in enumerate(windows):
         key = (window.start, window.audio_end, window.owned_start, window.owned_end)
@@ -560,9 +600,10 @@ def transcribe_windows(engine: Engine, pcm, windows: list[Window], cache: dict |
         results.append(result)
         if cache is not None:
             cache[key] = result
-        new_s += elapsed
+        new_wall_s += float(elapsed)
+        new_cpu_s += _cpu_seconds(elapsed)
         new_calls += 1
-    return results, new_s, new_calls
+    return results, ElapsedSeconds(new_wall_s, new_cpu_s), new_calls
 
 
 def assemble_baseline(windows: list[Window], results: list[dict]) -> str:
@@ -704,6 +745,13 @@ def main() -> int:
         "dll_sha256": sha256_file(args.dll),
         "threads": args.threads,
         "engine_mode": "facade" if args.facade_all else "prebuilt-c-api",
+        "timing_metric": {
+            "primary_speed_metric": "process_cpu_seconds",
+            "cpu_clock": "time.process_time (user plus system CPU time for this Python process across all threads)",
+            "includes_helper_processes": False,
+            "hardware_cycles": "not measured by this harness; use an external hardware counter when available",
+            "wall_clock_note": "wall_seconds and wall latency fields include host scheduling delay; do not rank computational speed from them alone on a shared host",
+        },
         "decoded_pcm": audio_meta,
         "variants": {},
     }
@@ -715,6 +763,7 @@ def main() -> int:
     standard_engine = (FacadeEngine(args.facade_dll, args.model, args.threads) if args.facade_all
                        else Engine(args.dll, args.model, args.threads))
     summary["engine_load_s"] = standard_engine.load_s
+    summary["engine_load_cpu_s"] = standard_engine.load_cpu_s
     try:
         schedules = {}
         results_by_schedule = {}
@@ -725,32 +774,40 @@ def main() -> int:
                 key = "pause" if adaptive else "base"
                 paid_inference = key not in schedules
                 if paid_inference:
-                    started = time.perf_counter()
-                    schedules[key] = schedule(pcm, adaptive)
-                    segmentation_s = time.perf_counter() - started
+                    schedules[key], segmentation_elapsed = timed_call(lambda: schedule(pcm, adaptive))
+                    segmentation_s = float(segmentation_elapsed)
+                    segmentation_cpu_s = _cpu_seconds(segmentation_elapsed)
                     results, inference_s, new_calls = transcribe_windows(standard_engine, pcm, schedules[key], cache)
                     results_by_schedule[key] = results
-                    timings_by_schedule[key] = {"segmentation_s": segmentation_s,
-                                                 "schedule_inference_s": inference_s,
-                                                 "schedule_calls": new_calls,
-                                                 "windows": len(schedules[key])}
+                    timings_by_schedule[key] = {
+                        "segmentation_s": segmentation_s,
+                        "segmentation_cpu_s": segmentation_cpu_s,
+                        "schedule_inference_s": float(inference_s),
+                        "schedule_inference_cpu_s": _cpu_seconds(inference_s),
+                        "schedule_calls": new_calls,
+                        "windows": len(schedules[key]),
+                    }
                 timings = timings_by_schedule[key]
                 entry = {"segmentation_s": timings["segmentation_s"],
+                         "segmentation_cpu_s": timings["segmentation_cpu_s"],
                          "schedule_inference_s": timings["schedule_inference_s"],
+                         "schedule_inference_cpu_s": timings["schedule_inference_cpu_s"],
                          "window_decode_calls_total": timings["windows"],
                          "new_inference_s": timings["schedule_inference_s"] if paid_inference else 0.0,
+                         "new_inference_cpu_s": timings["schedule_inference_cpu_s"] if paid_inference else 0.0,
                          "new_calls": timings["schedule_calls"] if paid_inference else 0,
                          "windows": timings["windows"],
                          "calls": timings["windows"],
                          "total_calls": timings["windows"],
                          "reused_decoded_schedule": not paid_inference}
-                started = time.perf_counter()
                 if name in ("baseline", "fix2_pause"):
-                    text = assemble_baseline(schedules[key], results_by_schedule[key])
+                    text, assemble_elapsed = timed_call(
+                        lambda: assemble_baseline(schedules[key], results_by_schedule[key]))
                 else:
-                    text = assemble_seam(schedules[key], results_by_schedule[key])
-                assemble_s = time.perf_counter() - started
-                entry["variant_assembly_s"] = assemble_s
+                    text, assemble_elapsed = timed_call(
+                        lambda: assemble_seam(schedules[key], results_by_schedule[key]))
+                entry["variant_assembly_s"] = float(assemble_elapsed)
+                entry["variant_assembly_cpu_s"] = _cpu_seconds(assemble_elapsed)
                 entry["transcript"] = text
                 entry["transcript_sha256"] = hashlib.sha256(text.encode("utf-8")).hexdigest()
                 entry.update(score(reference_text, text))
@@ -759,7 +816,9 @@ def main() -> int:
                 if args.facade_all:
                     result, elapsed = standard_engine.transcribe_precise(pcm, args.local_left, args.local_right)
                     text = "".join(result["tokens"]).strip()
-                    entry = {"load_s": standard_engine.load_s, "new_inference_s": elapsed, "new_calls": 1,
+                    entry = {"load_s": standard_engine.load_s, "load_cpu_s": standard_engine.load_cpu_s,
+                             "new_inference_s": float(elapsed),
+                             "new_inference_cpu_s": _cpu_seconds(elapsed), "new_calls": 1,
                              "windows": 1, "calls": 1, "total_calls": 1,
                              "local_attention": [args.local_left, args.local_right],
                              "transcript": text, "transcript_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
@@ -770,7 +829,9 @@ def main() -> int:
                     try:
                         result, elapsed = precise_engine.transcribe(pcm, 0, len(pcm))
                         text = "".join(result["tokens"]).strip()
-                        entry = {"load_s": precise_engine.load_s, "new_inference_s": elapsed, "new_calls": 1,
+                        entry = {"load_s": precise_engine.load_s, "load_cpu_s": precise_engine.load_cpu_s,
+                                 "new_inference_s": float(elapsed),
+                                 "new_inference_cpu_s": _cpu_seconds(elapsed), "new_calls": 1,
                                  "windows": 1, "calls": 1, "total_calls": 1,
                                  "local_attention": [args.local_left, args.local_right],
                                  "transcript": text, "transcript_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
@@ -787,7 +848,9 @@ def main() -> int:
                     update, push_s = facade_engine.transcribe_stream(
                         pcm, chunk_seconds=chunk_seconds, overlap_seconds=overlap_seconds)
                     text = update.pop("transcript")
-                    entry = {"load_s": facade_engine.load_s, "new_inference_s": push_s,
+                    entry = {"load_s": facade_engine.load_s, "load_cpu_s": facade_engine.load_cpu_s,
+                             "new_inference_s": float(push_s),
+                             "new_inference_cpu_s": _cpu_seconds(push_s),
                              "new_calls": update["pushes"], "calls": update["pushes"],
                              "total_calls": update["pushes"],
                              "stream_config": {"chunk_seconds": chunk_seconds,
@@ -820,7 +883,7 @@ def main() -> int:
     summary_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     print(f"audio {audio_meta['seconds']:.2f}s, {audio_meta['samples']} samples, model {model_hash[:12]}")
-    print(f"{'variant':16} {'edits':>5} {'wer%':>8} {'sub/del/ins':>12} {'repeats':>8} {'new/total':>11} {'new_s':>8} {'load_s':>6}")
+    print(f"{'variant':16} {'edits':>5} {'wer%':>8} {'sub/del/ins':>12} {'repeats':>8} {'new/total':>11} {'new_cpu_s':>9} {'new_wall_s':>10} {'load_cpu_s':>10}")
     for name in variants_requested:
         entry = summary["variants"].get(name, {})
         if "transcript" not in entry:
@@ -829,7 +892,9 @@ def main() -> int:
               f"{entry['substitutions']:3d}/{entry['deletions']:3d}/{entry['insertions']:3d} "
               f"{entry['adjacent_repeat_count']:8d} "
               f"{entry.get('new_calls', 0):5d}/{entry.get('total_calls', entry.get('calls', 0)):<5d} "
-              f"{entry['new_inference_s']:8.2f} {entry.get('load_s', summary.get('engine_load_s', 0.0)):6.2f}")
+              f"{entry.get('new_inference_cpu_s', 0.0):9.2f} "
+              f"{entry.get('new_inference_s', 0.0):10.2f} "
+              f"{entry.get('load_cpu_s', summary.get('engine_load_cpu_s', 0.0)):10.2f}")
     print(f"summary: {summary_path}")
     return 0
 
