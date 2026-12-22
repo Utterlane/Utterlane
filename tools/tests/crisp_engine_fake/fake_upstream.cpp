@@ -98,14 +98,8 @@ void parakeet_free(struct parakeet_context* ctx) {
     delete ctx;
 }
 
-struct parakeet_result* parakeet_transcribe_ex(struct parakeet_context* ctx, const float* samples, int n_samples, int64_t t_offset_cs) {
-    ++g_state.parakeet_transcribe_calls;
-    g_state.last_parakeet_samples = n_samples;
-    g_state.last_parakeet_sample0 = samples && n_samples > 0 ? samples[0] : 0.0f;
-    g_state.last_parakeet_offset = t_offset_cs;
-    (void)ctx;
-    if (g_state.throw_parakeet_transcribe) throw std::runtime_error("upstream parakeet transcribe failed");
-    if (g_state.fail_parakeet_transcribe) return nullptr;
+namespace {
+parakeet_result* make_fake_parakeet_result() {
     auto* result = new parakeet_result{};
     result->text = nullptr;
     result->tokens = static_cast<parakeet_token_data*>(std::calloc(2, sizeof(parakeet_token_data)));
@@ -120,13 +114,75 @@ struct parakeet_result* parakeet_transcribe_ex(struct parakeet_context* ctx, con
     copy_text(result->tokens[1].text, sizeof(result->tokens[1].text), "llo");
     result->tokens[1].t0 = 25;
     result->tokens[1].t1 = 80;
+    result->words = static_cast<parakeet_word_data*>(std::calloc(1, sizeof(parakeet_word_data)));
+    result->n_words = 1;
+    copy_text(result->words[0].text, sizeof(result->words[0].text), "hello");
+    result->words[0].t0 = 10;
+    result->words[0].t1 = 80;
+    result->words[0].p = 0.9f;
     return result;
+}
+}
+
+void parakeet_set_att_context(struct parakeet_context* ctx, int left, int right) {
+    (void)ctx;
+    ++g_state.parakeet_att_calls;
+    g_state.parakeet_att_left = left;
+    g_state.parakeet_att_right = right;
+}
+
+int parakeet_frame_dur_cs(struct parakeet_context* ctx) {
+    (void)ctx;
+    return 8;
+}
+
+float* parakeet_encode(struct parakeet_context* ctx, const float* samples, int n_samples, int* out_T_enc, int* out_d_model) {
+    (void)ctx;
+    ++g_state.parakeet_encode_calls;
+    g_state.parakeet_encode_samples = n_samples;
+    g_state.parakeet_encode_sample0 = samples && n_samples > 0 ? samples[0] : 0.0f;
+    if (g_state.throw_parakeet_encode) throw std::runtime_error("upstream parakeet encode failed");
+    if (g_state.fail_parakeet_encode) return nullptr;
+    float* out = static_cast<float*>(std::malloc(sizeof(float) * 4));
+    if (out) {
+        out[0] = 0.5f;
+        out[1] = -0.25f;
+        out[2] = 0.125f;
+        out[3] = 0.75f;
+    }
+    if (out_T_enc) *out_T_enc = 2;
+    if (out_d_model) *out_d_model = 2;
+    return out;
+}
+
+struct parakeet_result* parakeet_decode_frames(struct parakeet_context* ctx, const float* enc_frames, int T_enc, int d_model, int64_t t_offset_cs) {
+    (void)ctx;
+    (void)enc_frames;
+    (void)t_offset_cs;
+    ++g_state.parakeet_decode_frames_calls;
+    g_state.parakeet_decode_frames_T = T_enc;
+    g_state.parakeet_decode_frames_d = d_model;
+    if (g_state.throw_parakeet_decode_frames) throw std::runtime_error("upstream parakeet decode failed");
+    if (g_state.fail_parakeet_decode_frames) return nullptr;
+    return make_fake_parakeet_result();
+}
+
+struct parakeet_result* parakeet_transcribe_ex(struct parakeet_context* ctx, const float* samples, int n_samples, int64_t t_offset_cs) {
+    ++g_state.parakeet_transcribe_calls;
+    g_state.last_parakeet_samples = n_samples;
+    g_state.last_parakeet_sample0 = samples && n_samples > 0 ? samples[0] : 0.0f;
+    g_state.last_parakeet_offset = t_offset_cs;
+    (void)ctx;
+    if (g_state.throw_parakeet_transcribe) throw std::runtime_error("upstream parakeet transcribe failed");
+    if (g_state.fail_parakeet_transcribe) return nullptr;
+    return make_fake_parakeet_result();
 }
 
 void parakeet_result_free(struct parakeet_result* r) {
     if (!r) return;
     ++g_state.parakeet_result_free_calls;
     std::free(r->tokens);
+    std::free(r->words);
     delete r;
 }
 

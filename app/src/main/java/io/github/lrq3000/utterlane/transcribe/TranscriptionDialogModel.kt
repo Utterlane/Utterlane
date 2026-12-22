@@ -19,7 +19,8 @@ data class DialogInput(val uri: Uri? = null, val path: String? = null, val audio
     val transcriptOrigin: Boolean = transcriptId != null, val modelName: String = "", val modelId: String? = null,
     val metadata: TranscriptMetadata? = null, val recovered: Boolean = false,
     val fileOptions: FileTranscriptionOptions? = null, val queueId: String? = null,
-    val pausedSamples: Long? = null, val unfinishedQueueView: Boolean = false)
+    val pausedSamples: Long? = null, val unfinishedQueueView: Boolean = false,
+    val mode: RecognitionMode = RecognitionMode.STANDARD)
 
 data class TranscriptionDialogState(
     val audio: HistoryEntry? = null, val store: TranscriptStore? = null, val transcriptId: String? = null,
@@ -81,6 +82,19 @@ class TranscriptionDialogModel(private val app: UtterlaneApp, val input: DialogI
     internal fun canRetryWithCurrentModel(currentModelId: String): Boolean =
         lastRequestedModelId != currentModelId
     internal fun canRetryWithSameModel(): Boolean = lastRequestedModelId != null
+
+    private fun retryModel(): ModelDefinition? {
+        val id = lastRequestedModelId ?: return null
+        return ModelCatalog.findOrNull(id) ?: CustomModelManifest.load(app.filesDir, id)
+    }
+
+    /** Precise is a one-off saved-audio retry for direct local-attention Parakeet models without speaker labeling. */
+    internal fun canRetryPrecise(): Boolean {
+        val model = retryModel() ?: return false
+        if (!model.supportsPrecise) return false
+        val speakers = input.fileOptions?.speakerLabels ?: state.value.audio?.retrySpeakers ?: resultMetadata.speakerLabels
+        return !speakers
+    }
     @Volatile private var resultMetadata = input.metadata ?: TranscriptMetadata()
     /** Snapshot for a retained owner/journal; it survives disappearance of audio. */
     val metadata: TranscriptMetadata get() = resultMetadata
@@ -261,12 +275,14 @@ class TranscriptionDialogModel(private val app: UtterlaneApp, val input: DialogI
         refreshTranscript()
     }
 
-    fun enqueueRetry(useCurrentModel: Boolean = false, onQueued: (String) -> Unit = {}) {
+    fun enqueueRetry(useCurrentModel: Boolean = false, precise: Boolean = false, onQueued: (String) -> Unit = {}) {
         if (state.value.exitRequest != null || state.value.checkingExit || state.value.running || state.value.importing || state.value.saving || state.value.closing || state.value.deleting || operation?.isActive == true) return
+        if (precise && !canRetryPrecise()) return
         ownedAudioId?.let { id ->
             val speakers = input.fileOptions?.speakerLabels ?: state.value.audio?.retrySpeakers ?: resultMetadata.speakerLabels
             app.transcriptionQueue.retry(id, speakers,
                 modelId = if (useCurrentModel) app.modelManager.selected.value.id else lastRequestedModelId ?: app.modelManager.selected.value.id,
+                mode = if (precise) RecognitionMode.PRECISE else RecognitionMode.STANDARD,
                 accepted = onQueued)
         }
     }
@@ -322,6 +338,11 @@ class TranscriptionDialogModel(private val app: UtterlaneApp, val input: DialogI
                         }
                         lastRequestedModelId = requestedModel.id
                         val source = app.recordingHistory.processingAudio(app.recordingHistory.get(audioId))
+                        val requestedSpeakers = input.fileOptions?.speakerLabels ?: source.retrySpeakers
+                        if (input.mode == RecognitionMode.PRECISE) {
+                            check(requestedModel.supportsPrecise) { "This model does not support Precise transcription" }
+                            check(requestedSpeakers != true) { "Precise transcription does not support speaker labels" }
+                        }
                         val gain = io.github.lrq3000.utterlane.audio.TranscriptionGain(
                             source.microphone?.gain ?: io.github.lrq3000.utterlane.audio.PcmGainMode.OFF)
                         // Captured PCM has an exact total. Imported container duration
@@ -346,9 +367,9 @@ class TranscriptionDialogModel(private val app: UtterlaneApp, val input: DialogI
                          val cursor = ResumeCursor(resumeAt ?: 0L)
                          if (resumeAt != null) metrics.resumeFile(resumeAt)
                         session = app.recognizerManager.createSession(options, onProcessed = { end, ms -> metrics.processed((resumeAt ?: 0L) + end, ms) },
-                             speakerOverride = input.fileOptions?.speakerLabels ?: source.fileSpeakerLabels, onSpeakerUnavailable = { warning ->
+                             speakerOverride = if (input.mode == RecognitionMode.PRECISE) false else requestedSpeakers, onSpeakerUnavailable = { warning ->
                                  mutable.update { it.copy(speakerWarning = warning) }
-                            }, modelOverride = requestedModel) {
+                            }, modelOverride = requestedModel, mode = input.mode) {
                             val current = checkNotNull(session)
                             // A checkpoint taken while processing must describe
                             // already-committed labels, including partial results.

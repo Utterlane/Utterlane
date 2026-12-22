@@ -2,6 +2,7 @@ package io.github.lrq3000.utterlane.home
 
 import android.content.Context
 import io.github.lrq3000.utterlane.asr.CaptureSnapshot
+import io.github.lrq3000.utterlane.asr.RecognitionMode
 import io.github.lrq3000.utterlane.asr.TranscriptStore
 import io.github.lrq3000.utterlane.history.TranscriptMetadata
 import io.github.lrq3000.utterlane.transcribe.DialogInput
@@ -27,6 +28,7 @@ internal class HomeJournal(context: Context) {
         val metadata = input.metadata
         prefs.edit().clear().putString("audio", input.audioId).putString("text", input.transcriptId).putString("queue", input.queueId)
             .putString("path", input.transcriptPath).putString("model", input.modelName).putString("model_id", input.modelId)
+            .putString("mode", input.mode.name)
             .putLong("created", metadata?.created ?: 0).putLong("duration", metadata?.durationMs ?: 0)
             .putBoolean("has_created", metadata?.created != null)
             .putBoolean("speakers", metadata?.speakerLabels ?: false)
@@ -44,7 +46,8 @@ internal class HomeJournal(context: Context) {
                 prefs.getBoolean("has_created", it > 0)
             },
                 prefs.getLong("duration", 0), prefs.getBoolean("speakers", false), prefs.getBoolean("recovered", false)),
-            fileOptions = if (prefs.contains("file_speaker_labels")) FileTranscriptionOptions(prefs.getBoolean("file_speaker_labels", false)) else null)
+            fileOptions = if (prefs.contains("file_speaker_labels")) FileTranscriptionOptions(prefs.getBoolean("file_speaker_labels", false)) else null,
+            mode = prefs.getString("mode", null)?.let { name -> RecognitionMode.entries.firstOrNull { it.name == name } } ?: RecognitionMode.STANDARD)
         return input.takeIf { it.audioId != null || it.transcriptId != null || it.transcriptPath != null }
     }
     fun clear() = synchronized(publication) { previous = null; prefs.edit().clear().apply() }

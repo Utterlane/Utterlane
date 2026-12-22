@@ -278,9 +278,10 @@ class RecognizerManager(
     suspend fun createSession(options: RuntimeOptions, onProcessed: (Long, Long) -> Unit,
         speakerOverride: Boolean?, onSpeakerUnavailable: (SpeakerWarning) -> Unit,
         modelOverride: ModelDefinition? = null,
+        mode: RecognitionMode = RecognitionMode.STANDARD,
         onSegment: suspend (String) -> Unit = {}): TranscriptionSession =
         createSessionWithOptions(options, onProcessed, onSegment, speakerOverride, onSpeakerUnavailable,
-            modelOverride = modelOverride)
+            modelOverride = modelOverride, mode = mode)
 
     internal suspend fun createLiveSession(options: RuntimeOptions, speakerControl: LiveSpeakerControl, capture: CaptureAdmission.Lease,
         onProcessed: (Long, Long) -> Unit, onSpeakerUnavailable: (SpeakerWarning) -> Unit,
@@ -294,7 +295,7 @@ class RecognizerManager(
         onSegment: suspend (String) -> Unit, speakerOverride: Boolean? = null,
         onSpeakerUnavailable: ((SpeakerWarning) -> Unit)? = null, liveSpeakers: LiveSpeakerControl? = null,
         capture: CaptureAdmission.Lease? = null, modelOverride: ModelDefinition? = null,
-        privateCommand: Boolean = false): TranscriptionSession = withModelOperation { expected ->
+        privateCommand: Boolean = false, mode: RecognitionMode = RecognitionMode.STANDARD): TranscriptionSession = withModelOperation { expected ->
         val owner = currentCoroutineContext()[Job]
         val progressOwner = capture ?: owner
         var created: TranscriptionSession? = null
@@ -333,8 +334,12 @@ class RecognizerManager(
                         _failure.value ?: context.getString(R.string.toast_model_load_failed)
                     }
                     val model = requested ?: modelManager.selected.value
+                    val preciseMode = mode == RecognitionMode.PRECISE
+                    if (preciseMode) check(model.supportsPrecise) { "This model does not support Precise transcription" }
                     val rules = if (!privateCommand && app.settingsRepository.dictionaryEnabled.first()) app.dictionaryManager.rules.value else emptyList()
                     var diarize = speakerOverride ?: liveSpeakers?.state?.value ?: app.settingsRepository.diarizationEnabled.first()
+                    if (preciseMode && (diarize || liveSpeakers != null)) error("Precise transcription does not support speaker labels")
+                    if (preciseMode) diarize = false
                     liveSpeakers?.initialize(diarize)
                     val count = app.settingsRepository.speakerCount.first()
                     val supportsSpeakers = count == 1 || model.supportsAutomaticSpeakerAlignment
@@ -363,7 +368,8 @@ class RecognizerManager(
                         return ready
                     }
                     if (liveSpeakers == null && diarize) diarize = speakersAvailable()
-                    val hasSpeakerDecoder = supportsSpeakers && (liveSpeakers != null || diarize)
+                    val useStreaming = NATIVE_LIVE_STREAMING_ENABLED && capture != null && !preciseMode && model.supportsPrecise && !diarize
+                    val hasSpeakerDecoder = !useStreaming && supportsSpeakers && (liveSpeakers != null || diarize)
                     val sessionBackend = checkNotNull(recognizer)
                     // Private command text is never in the directory exposed by ordinary dictation recovery.
                     val directory = File(context.cacheDir, if (privateCommand) "assistant-working-text" else "transcripts").apply { mkdirs() }
@@ -393,9 +399,92 @@ class RecognizerManager(
                     }
                     suspend fun <T> invokeBackend(action: (RecognitionBackend) -> T): T =
                         withSessionBackend(expected, id, options, capture, progressOwner, lease, action)
+                    var preciseToken: Long? = null
+                    val preciseDecoder = if (preciseMode) object : PreciseRecognition {
+                        @Volatile private var isClosed = false
+                        private suspend fun activeToken(): Long =
+                            preciseToken ?: invokeBackend { it.beginPrecise() }.also { preciseToken = it }
+                        override suspend fun accept(samples: ShortArray) {
+                            check(!isClosed) { "Precise transcription session is closed" }
+                            val token = activeToken()
+                            invokeBackend { it.pushPrecise(token, samples) }
+                        }
+                        override suspend fun finish(): String {
+                            check(!isClosed) { "Precise transcription session is closed" }
+                            val token = activeToken()
+                            val result = invokeBackend { it.finishPrecise(token) }
+                            preciseToken = null
+                            return result.text ?: result.tokens.joinToString("").trim()
+                        }
+                        override fun close() {
+                            if (isClosed) return
+                            isClosed = true
+                            preciseToken?.let { token ->
+                                preciseToken = null
+                                try { sessionBackend.cancelPrecise(token) } catch (_: Exception) { }
+                            }
+                        }
+                    } else null
+                    var streamingToken: Long? = null
+                    val streamingDecoder = if (useStreaming) object : ContinuousRecognition {
+                        @Volatile private var isClosed = false
+                        private val buffered = ShortArray(16000)
+                        private var bufferedSize = 0
+                        private var lastStable = 0L
+                        private suspend fun activeToken(): Long =
+                            streamingToken ?: invokeBackend { it.openStream() }.also { streamingToken = it }
+                        private suspend fun flushBuffered(token: Long): String {
+                            if (bufferedSize == 0) return ""
+                            val update = invokeBackend { it.pushStream(token, buffered.copyOf(bufferedSize)) }
+                            bufferedSize = 0
+                            lastStable = update.stableSamples
+                            return update.text
+                        }
+                        override suspend fun accept(samples: ShortArray): StreamUpdate {
+                            check(!isClosed) { "Streaming session is closed" }
+                            if (samples.isEmpty()) return StreamUpdate("", lastStable)
+                            val token = activeToken()
+                            val text = StringBuilder()
+                            var offset = 0
+                            while (offset < samples.size) {
+                                val count = minOf(buffered.size - bufferedSize, samples.size - offset)
+                                samples.copyInto(buffered, bufferedSize, offset, offset + count)
+                                bufferedSize += count
+                                offset += count
+                                if (bufferedSize == buffered.size) {
+                                    val piece = flushBuffered(token)
+                                    if (piece.isNotEmpty()) {
+                                        if (text.isNotEmpty()) text.append(' ')
+                                        text.append(piece)
+                                    }
+                                }
+                            }
+                            return StreamUpdate(text.toString(), lastStable)
+                        }
+                        override suspend fun finish(): String {
+                            check(!isClosed) { "Streaming session is closed" }
+                            val existing = streamingToken
+                            if (existing == null && bufferedSize == 0) return ""
+                            val token = existing ?: activeToken()
+                            val prefix = flushBuffered(token)
+                            val tail = invokeBackend { it.finishStream(token) }
+                            streamingToken = null
+                            return listOf(prefix, tail).filter { it.isNotBlank() }.joinToString(" ")
+                        }
+                        override fun close() {
+                            if (isClosed) return
+                            isClosed = true
+                            streamingToken?.let { token ->
+                                streamingToken = null
+                                try { sessionBackend.cancelStream(token) } catch (_: Exception) { }
+                            }
+                        }
+                    } else null
                     TranscriptionSession(store, StreamingCorrections(rules), onSegment, decode = { window ->
                         invokeBackend { it.decodePlainWindow(window, model.usesOwnedAudio) }
-                    }, onClosed = lease::close, onProcessed = onProcessed,
+                    }, decodeWindow = { window ->
+                        invokeBackend { it.decodeWindow(window, model.usesOwnedAudio, options) }
+                    }, precise = preciseDecoder, streaming = streamingDecoder, onClosed = lease::close, onProcessed = onProcessed,
                         decodeSpeakers = if (hasSpeakerDecoder) { window -> invokeBackend { it.transcribeSpeakers(id, window, count, options) } } else null,
                         speakerLabel = { speaker -> speakerLabels.getOrElse(speaker) { unknownSpeaker } },
                         options = options,

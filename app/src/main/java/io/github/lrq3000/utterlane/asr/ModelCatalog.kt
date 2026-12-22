@@ -40,6 +40,8 @@ data class ModelDefinition(
      * the authoritative transcript cannot repeat across window boundaries.
      */
     val usesOwnedAudio: Boolean get() = isCustom || backend == ModelBackend.WHISTLE || crispUsesSession
+    /** Direct CrispASR Parakeet handles expose the local-attention Precise path. */
+    val supportsPrecise: Boolean get() = backend == ModelBackend.CRISP && !crispUsesSession
     val supportsAutomaticSpeakerAlignment: Boolean get() = backend != ModelBackend.WHISTLE
     val downloadBytes: Long get() = artifacts.sumOf { it.bytes }
     /** Upstream file name, used by folder imports and to show provenance. */

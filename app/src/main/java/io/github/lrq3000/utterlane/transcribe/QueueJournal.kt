@@ -2,6 +2,7 @@ package io.github.lrq3000.utterlane.transcribe
 
 import io.github.lrq3000.utterlane.archive.ArchiveDisk
 import io.github.lrq3000.utterlane.archive.AudioMetadata
+import io.github.lrq3000.utterlane.asr.RecognitionMode
 import io.github.lrq3000.utterlane.history.TranscriptHistory
 import java.io.File
 import java.util.Properties
@@ -14,7 +15,8 @@ internal enum class QueueStage { WAITING, PROCESSING, CAPTURING, DRAINING, READY
 
 internal data class QueueRecord(val id: String, val sequence: Long, val audio: String, val label: String,
     val speakers: Boolean, val stage: QueueStage, val message: String? = null, val modelId: String? = null, val terminalPosted: Boolean = false,
-    val resumeSamples: Long = 0, val checkpointed: Boolean = false, val speakerSection: Int = 0) {
+    val resumeSamples: Long = 0, val checkpointed: Boolean = false, val speakerSection: Int = 0,
+    val mode: RecognitionMode = RecognitionMode.STANDARD) {
     val textId: String get() = TranscriptHistory.idForAttempt("$id.txt")
     // PAUSING precedes the offset commit. A fresh waiting/paused file has not selected any representation yet.
     val holdsOriginal get() = when (stage) {
@@ -57,10 +59,12 @@ internal class QueueJournal(private val root: File) {
             // Before resumable Stop, a descriptor could retain its previous Pause offset even after more text had been appended. Never resume that legacy prefix.
             val checkpointed = p.getProperty("checkpointed").toBoolean() &&
                 (stage != QueueStage.STOPPED || p.getProperty("stoppedCheckpoint").toBoolean())
+            val mode = p.getProperty("mode")?.let { name -> RecognitionMode.entries.firstOrNull { it.name == name } }
+                ?: RecognitionMode.STANDARD
             QueueRecord(file.nameWithoutExtension, p.getProperty("order").toLong(), p.getProperty("audio"),
                 p.getProperty("label"), p.getProperty("speakers").toBoolean(), stage, p.getProperty("message"), p.getProperty("model"),
                 p.getProperty("terminalPosted").toBoolean(), if (checkpointed) p.getProperty("resumeSamples", "0").toLong() else 0L, checkpointed,
-                p.getProperty("speakerSection", "0").toInt())
+                p.getProperty("speakerSection", "0").toInt(), mode)
         }.sortedBy { it.sequence }
         read.forEach(::index)
         loaded = true
@@ -75,6 +79,7 @@ internal class QueueJournal(private val root: File) {
         if (row.stage == QueueStage.STOPPED && row.checkpointed) setProperty("stoppedCheckpoint", "true")
         if (row.resumeSamples != 0L) setProperty("resumeSamples", row.resumeSamples.toString())
         if (row.speakerSection != 0) setProperty("speakerSection", row.speakerSection.toString())
+        if (row.mode != RecognitionMode.STANDARD) setProperty("mode", row.mode.name)
     })
     @Synchronized fun records(): List<QueueRecord> { load(); return jobs.values.toList() }
     @Synchronized fun find(id: String): QueueRecord? { load(); return jobs[id] }
@@ -94,12 +99,13 @@ internal class QueueJournal(private val root: File) {
     }
     @Synchronized fun protectsText(id: String): Boolean { load(); return id in texts }
     @Synchronized fun add(audio: String, label: String, speakers: Boolean, stage: QueueStage = QueueStage.WAITING,
-        id: String = UUID.randomUUID().toString(), modelId: String? = null): QueueRecord {
+        id: String = UUID.randomUUID().toString(), modelId: String? = null,
+        mode: RecognitionMode = RecognitionMode.STANDARD): QueueRecord {
         load()
         require(UUID.fromString(id).toString() == id && id !in jobs)
         check(sequence < Int.MAX_VALUE)
         val initial = if (quitting && stage == QueueStage.WAITING) QueueStage.PAUSED else stage
-        val row = QueueRecord(id, sequence + 1, audio, label, speakers, initial, modelId = modelId)
+        val row = QueueRecord(id, sequence + 1, audio, label, speakers, initial, modelId = modelId, mode = mode)
         write(row); index(row)
         return row
     }
