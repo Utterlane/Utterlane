@@ -98,6 +98,27 @@ struct utterlane_parakeet_result {
     parakeet_result* native = nullptr;
 };
 
+namespace {
+utterlane_parakeet_result* wrap_parakeet_result(parakeet_result* native) {
+    std::unique_ptr<parakeet_result, decltype(&parakeet_result_free)> guard(native, parakeet_result_free);
+    auto wrapper = std::make_unique<utterlane_parakeet_result>();
+    wrapper->native = guard.release();
+    return wrapper.release();
+}
+
+// Restore the normal short-window attention setting even when a long decode
+// fails or throws, so later dictation windows keep the model's default mode.
+struct ParakeetAttentionRestore {
+    parakeet_context* native;
+    ~ParakeetAttentionRestore() {
+        try {
+            parakeet_set_att_context(native, -1, -1);
+        } catch (...) {
+        }
+    }
+};
+}
+
 struct utterlane_session {
     crispasr_session* native = nullptr;
     utterlane_session_progress_callback callback = nullptr;
@@ -260,11 +281,50 @@ utterlane_parakeet_result* utterlane_parakeet_transcribe(utterlane_parakeet_cont
             set_error("GGUF transcription failed");
             return nullptr;
         }
-        std::unique_ptr<parakeet_result, decltype(&parakeet_result_free)> guard(native, parakeet_result_free);
-        auto wrapper = std::make_unique<utterlane_parakeet_result>();
-        wrapper->native = guard.release();
         clear_error();
-        return wrapper.release();
+        return wrap_parakeet_result(native);
+    } catch (const std::exception& error) {
+        set_error(error.what());
+        return nullptr;
+    } catch (...) {
+        set_error("Unknown native engine failure");
+        return nullptr;
+    }
+}
+
+utterlane_parakeet_result* utterlane_parakeet_transcribe_local(
+    utterlane_parakeet_context* context, const float* pcm, int n_samples, int att_left, int att_right,
+    utterlane_parakeet_progress_callback progress, void* user_data) {
+    try {
+        if (!context || !context->native || !pcm || n_samples <= 0) {
+            set_error("Invalid bounded audio input");
+            return nullptr;
+        }
+        if (att_left < 0 || att_right < 0) {
+            set_error("Local attention context must be non-negative");
+            return nullptr;
+        }
+        parakeet_set_att_context(context->native, att_left, att_right);
+        ParakeetAttentionRestore restore{context->native};
+        if (progress) progress(0, "encode", user_data);
+        int t_enc = 0;
+        int d_model = 0;
+        float* frames = parakeet_encode(context->native, pcm, n_samples, &t_enc, &d_model);
+        if (!frames || t_enc <= 0 || d_model <= 0) {
+            if (frames) std::free(frames);
+            set_error("GGUF precise transcription failed");
+            return nullptr;
+        }
+        std::unique_ptr<float, decltype(&std::free)> frame_owner(frames, std::free);
+        if (progress) progress(1, "encode", user_data);
+        parakeet_result* native = parakeet_decode_frames(context->native, frame_owner.get(), t_enc, d_model, 0);
+        if (!native) {
+            set_error("GGUF precise transcription failed");
+            return nullptr;
+        }
+        if (progress) progress(2, "decode", user_data);
+        clear_error();
+        return wrap_parakeet_result(native);
     } catch (const std::exception& error) {
         set_error(error.what());
         return nullptr;

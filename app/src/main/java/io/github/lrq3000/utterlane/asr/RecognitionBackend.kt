@@ -20,6 +20,12 @@ interface RecognitionBackend : Closeable {
     fun setFailureListener(listener: (String) -> Unit) {}
     fun isAvailable(): Boolean = true
     fun transcribeWindow(samples: ShortArray): WindowResult
+    /** Whole-file saved-audio retry; only direct local-attention Parakeet backends implement it. */
+    fun transcribePrecise(samples: ShortArray): WindowResult = error("This model does not support Precise transcription")
+    fun beginPrecise(): Long = error("This model does not support Precise transcription")
+    fun pushPrecise(session: Long, samples: ShortArray): Unit = error("This model does not support Precise transcription")
+    fun finishPrecise(session: Long): WindowResult = error("This model does not support Precise transcription")
+    fun cancelPrecise(session: Long) {}
     fun transcribeSpeakers(sessionId: Long, window: AudioWindow, count: Int, options: RuntimeOptions = RuntimeOptions()): List<SpeechSpan> = error("This backend does not support streaming diarization")
     /** Drain existing speaker state only; never recognize or load a model at EOF. */
     fun finishSpeakers(sessionId: Long, options: RuntimeOptions = RuntimeOptions()): List<SpeechSpan> = emptyList()

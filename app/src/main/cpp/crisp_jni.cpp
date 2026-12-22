@@ -57,6 +57,81 @@ Java_io_github_lrq3000_utterlane_asr_CrispParakeetBackend_decodeNative(JNIEnv* e
     } catch (const std::exception& e) { error(env, e.what()); return nullptr; }
 }
 
+namespace {
+struct ParakeetProgressWork {
+    JNIEnv* env;
+    jobject owner;
+    jmethodID method;
+    static void report(int64_t completed, const char* stage, void* pointer) {
+        auto* self = static_cast<ParakeetProgressWork*>(pointer);
+        if (!self || !stage || self->env->ExceptionCheck()) return;
+        jstring label = self->env->NewStringUTF(stage);
+        if (!label) return;
+        self->env->CallVoidMethod(self->owner, self->method, static_cast<jlong>(completed), label);
+        self->env->DeleteLocalRef(label);
+    }
+};
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_io_github_lrq3000_utterlane_asr_CrispParakeetBackend_decodePreciseNative(
+    JNIEnv* env, jobject object, jlong handle, jfloatArray audio, jint left, jint right) {
+    auto* context = reinterpret_cast<utterlane_parakeet_context*>(handle);
+    const int count = env->GetArrayLength(audio);
+    if (!context || count <= 0 || count > 19200000 || left < 0 || right < 0) {
+        error(env, "Invalid precise inference input");
+        return nullptr;
+    }
+    std::vector<float> pcm(static_cast<size_t>(count));
+    env->GetFloatArrayRegion(audio, 0, count, pcm.data());
+    try {
+        auto cls = env->GetObjectClass(object);
+        auto method = env->GetMethodID(cls, "onNativeProgress", "(JLjava/lang/String;)V");
+        env->DeleteLocalRef(cls);
+        ParakeetProgressWork work{env, object, method};
+        std::unique_ptr<utterlane_parakeet_result, decltype(&utterlane_parakeet_result_free)> result(
+            utterlane_parakeet_transcribe_local(
+                context, pcm.data(), count, static_cast<int>(left), static_cast<int>(right),
+                method ? &ParakeetProgressWork::report : nullptr, method ? &work : nullptr),
+            utterlane_parakeet_result_free);
+        if (env->ExceptionCheck()) return nullptr;
+        if (!result) {
+            error(env, engineErrorOr("GGUF precise transcription failed"));
+            return nullptr;
+        }
+        const int n_tokens = utterlane_parakeet_result_token_count(result.get());
+        if (n_tokens < 0 || n_tokens > 131072) {
+            error(env, "Invalid precise transcription result");
+            return nullptr;
+        }
+        auto pieces = env->NewObjectArray(n_tokens, env->FindClass("java/lang/String"), nullptr);
+        auto times = env->NewFloatArray(n_tokens);
+        auto ends = env->NewFloatArray(n_tokens);
+        std::vector<jfloat> timestamps(static_cast<size_t>(n_tokens));
+        std::vector<jfloat> end_times(static_cast<size_t>(n_tokens));
+        for (int i = 0; i < n_tokens; ++i) {
+            auto piece = utf8(env, utterlane_parakeet_result_token_text(result.get(), i));
+            env->SetObjectArrayElement(pieces, i, piece);
+            env->DeleteLocalRef(piece);
+            timestamps[static_cast<size_t>(i)] = static_cast<float>(utterlane_parakeet_result_token_t0_cs(result.get(), i)) / 100.0f;
+            end_times[static_cast<size_t>(i)] = static_cast<float>(utterlane_parakeet_result_token_t1_cs(result.get(), i)) / 100.0f;
+        }
+        env->SetFloatArrayRegion(times, 0, n_tokens, timestamps.data());
+        env->SetFloatArrayRegion(ends, 0, n_tokens, end_times.data());
+        auto values = env->NewObjectArray(3, env->FindClass("java/lang/Object"), nullptr);
+        env->SetObjectArrayElement(values, 0, pieces);
+        env->SetObjectArrayElement(values, 1, times);
+        env->SetObjectArrayElement(values, 2, ends);
+        env->DeleteLocalRef(pieces);
+        env->DeleteLocalRef(times);
+        env->DeleteLocalRef(ends);
+        return values;
+    } catch (const std::exception& e) {
+        error(env, e.what());
+        return nullptr;
+    }
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_io_github_lrq3000_utterlane_asr_CrispParakeetBackend_closeNative(JNIEnv*, jobject, jlong handle) {
     if (handle) utterlane_parakeet_close(reinterpret_cast<utterlane_parakeet_context*>(handle));

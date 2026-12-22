@@ -102,6 +102,12 @@ internal fun TranscriptionDialog(model: TranscriptionDialogModel, onClose: () ->
                                   if (model.canRetryWithSameModel()) {
                                       DropdownMenuItem(text = { Text(stringResource(R.string.dialog_same_model)) }, onClick = { modelMenu = false; model.enqueueRetry(onQueued = openRetry) })
                                   }
+                                 if (model.canRetryPrecise()) {
+                                     DropdownMenuItem(text = { Text(stringResource(R.string.dialog_precise_model)) }, onClick = {
+                                         modelMenu = false
+                                         model.enqueueRetry(precise = true, onQueued = openRetry)
+                                     })
+                                 }
                                  if (model.canRetryWithCurrentModel(selectedModel.id)) {
                                      DropdownMenuItem(text = { Text(stringResource(R.string.dialog_current_model)) }, onClick = {
                                          modelMenu = false

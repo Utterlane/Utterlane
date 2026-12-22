@@ -23,9 +23,11 @@ class TranscriptionSession(
     private val checkpointFileWindows: Boolean = false,
     private val speakerNativeLookahead: Boolean = true,
     private val decodeWindow: (suspend (AudioWindow) -> WindowDecode)? = null,
+    private val precise: PreciseRecognition? = null,
 ) : java.io.Closeable {
     private var speakerText = if (decodeSpeakers != null && speakerRequested == null) SpeakerText(corrections, speakerLabel) else null
     private val seam = SeamReconciler()
+    private var preciseSamples = 0L
     private var newParagraph = false
     private var bypassReported = false
     // Punctuation-only speaker output has no header. This records a committed
@@ -38,7 +40,7 @@ class TranscriptionSession(
         onProcessed(window.ownedEnd, (System.nanoTime() - started) / 1000000)
         Log.i("TranscriptionSession", "Segment ${window.ownedStart}..${window.ownedEnd}; input=${window.samples.size}; completed=${store.segments}")
     }
-    private val segmenter = AudioSegmenter(flushPendingOnFinish = decodeSpeakers != null, options = options) { window ->
+    private val segmenter: AudioSegmenter? = if (precise == null) AudioSegmenter(flushPendingOnFinish = decodeSpeakers != null, options = options) { window ->
         if (!mayContinue()) return@AudioSegmenter
         val started = System.nanoTime()
         switchSpeakerMode()
@@ -67,7 +69,7 @@ class TranscriptionSession(
         emit(emission)
         if (!mayContinue()) return@AudioSegmenter
         windowProcessed(window, started)
-    }
+    } else null
     @Volatile var finished = false
         private set
     val hasSpeakerFinalization: Boolean get() = speakerText != null && finishSpeakers != null
@@ -83,7 +85,16 @@ class TranscriptionSession(
     suspend fun accept(samples: ShortArray) {
         check(!closed.get()) { "Transcription session is closed" }
         if (!mayContinue()) return
-        segmenter.accept(samples)
+        if (precise != null) {
+            val started = System.nanoTime()
+            precise.accept(samples)
+            if (!mayContinue()) return
+            preciseSamples += samples.size
+            onProcessed(preciseSamples, (System.nanoTime() - started) / 1000000)
+            currentCoroutineContext().ensureActive()
+            return
+        }
+        checkNotNull(segmenter).accept(samples)
         currentCoroutineContext().ensureActive()
     }
     suspend fun finish() = finish {}
@@ -94,7 +105,19 @@ class TranscriptionSession(
         if (finished || closed.get()) return
         try {
             if (!mayContinue()) return
-            segmenter.finish()
+            if (precise != null) {
+                onFinalizing(false)
+                if (!mayContinue()) return
+                val text = precise.finish()
+                if (!mayContinue()) return
+                if (text.isNotBlank()) emit(corrections.accept(text), false)
+                if (!mayContinue()) return
+                drainMode()
+                if (!mayContinue()) return
+                finished = true
+                return
+            }
+            checkNotNull(segmenter).finish()
             if (!mayContinue()) return
             onFinalizing(hasSpeakerFinalization)
             if (!mayContinue()) return
@@ -103,7 +126,11 @@ class TranscriptionSession(
             finished = true
         } finally { close() }
     }
-    override fun close() { if (closed.compareAndSet(false, true)) onClosed() }
+    override fun close() {
+        if (closed.compareAndSet(false, true)) {
+            try { precise?.close() } finally { onClosed() }
+        }
+    }
 
     private suspend fun switchSpeakerMode() {
         val requested = speakerRequested?.invoke() ?: return

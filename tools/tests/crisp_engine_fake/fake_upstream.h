@@ -20,6 +20,19 @@ struct FakeEngineState {
     bool throw_parakeet_open = false;
     bool fail_parakeet_transcribe = false;
     bool throw_parakeet_transcribe = false;
+    int parakeet_att_calls = 0;
+    int parakeet_att_left = -999;
+    int parakeet_att_right = -999;
+    int parakeet_encode_calls = 0;
+    int parakeet_encode_samples = 0;
+    float parakeet_encode_sample0 = 0.0f;
+    int parakeet_decode_frames_calls = 0;
+    int parakeet_decode_frames_T = 0;
+    int parakeet_decode_frames_d = 0;
+    bool fail_parakeet_encode = false;
+    bool throw_parakeet_encode = false;
+    bool fail_parakeet_decode_frames = false;
+    bool throw_parakeet_decode_frames = false;
 
     int session_open_calls = 0;
     int session_close_calls = 0;

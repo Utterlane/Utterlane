@@ -278,9 +278,10 @@ class RecognizerManager(
     suspend fun createSession(options: RuntimeOptions, onProcessed: (Long, Long) -> Unit,
         speakerOverride: Boolean?, onSpeakerUnavailable: (SpeakerWarning) -> Unit,
         modelOverride: ModelDefinition? = null,
+        mode: RecognitionMode = RecognitionMode.STANDARD,
         onSegment: suspend (String) -> Unit = {}): TranscriptionSession =
         createSessionWithOptions(options, onProcessed, onSegment, speakerOverride, onSpeakerUnavailable,
-            modelOverride = modelOverride)
+            modelOverride = modelOverride, mode = mode)
 
     internal suspend fun createLiveSession(options: RuntimeOptions, speakerControl: LiveSpeakerControl, capture: CaptureAdmission.Lease,
         onProcessed: (Long, Long) -> Unit, onSpeakerUnavailable: (SpeakerWarning) -> Unit,
@@ -294,7 +295,7 @@ class RecognizerManager(
         onSegment: suspend (String) -> Unit, speakerOverride: Boolean? = null,
         onSpeakerUnavailable: ((SpeakerWarning) -> Unit)? = null, liveSpeakers: LiveSpeakerControl? = null,
         capture: CaptureAdmission.Lease? = null, modelOverride: ModelDefinition? = null,
-        privateCommand: Boolean = false): TranscriptionSession = withModelOperation { expected ->
+        privateCommand: Boolean = false, mode: RecognitionMode = RecognitionMode.STANDARD): TranscriptionSession = withModelOperation { expected ->
         val owner = currentCoroutineContext()[Job]
         val progressOwner = capture ?: owner
         var created: TranscriptionSession? = null
@@ -333,8 +334,12 @@ class RecognizerManager(
                         _failure.value ?: context.getString(R.string.toast_model_load_failed)
                     }
                     val model = requested ?: modelManager.selected.value
+                    val preciseMode = mode == RecognitionMode.PRECISE
+                    if (preciseMode) check(model.supportsPrecise) { "This model does not support Precise transcription" }
                     val rules = if (!privateCommand && app.settingsRepository.dictionaryEnabled.first()) app.dictionaryManager.rules.value else emptyList()
                     var diarize = speakerOverride ?: liveSpeakers?.state?.value ?: app.settingsRepository.diarizationEnabled.first()
+                    if (preciseMode && (diarize || liveSpeakers != null)) error("Precise transcription does not support speaker labels")
+                    if (preciseMode) diarize = false
                     liveSpeakers?.initialize(diarize)
                     val count = app.settingsRepository.speakerCount.first()
                     val supportsSpeakers = count == 1 || model.supportsAutomaticSpeakerAlignment
@@ -393,11 +398,37 @@ class RecognizerManager(
                     }
                     suspend fun <T> invokeBackend(action: (RecognitionBackend) -> T): T =
                         withSessionBackend(expected, id, options, capture, progressOwner, lease, action)
+                    var preciseToken: Long? = null
+                    val preciseDecoder = if (preciseMode) object : PreciseRecognition {
+                        @Volatile private var isClosed = false
+                        private suspend fun activeToken(): Long =
+                            preciseToken ?: invokeBackend { it.beginPrecise() }.also { preciseToken = it }
+                        override suspend fun accept(samples: ShortArray) {
+                            check(!isClosed) { "Precise transcription session is closed" }
+                            val token = activeToken()
+                            invokeBackend { it.pushPrecise(token, samples) }
+                        }
+                        override suspend fun finish(): String {
+                            check(!isClosed) { "Precise transcription session is closed" }
+                            val token = activeToken()
+                            val result = invokeBackend { it.finishPrecise(token) }
+                            preciseToken = null
+                            return result.text ?: result.tokens.joinToString("").trim()
+                        }
+                        override fun close() {
+                            if (isClosed) return
+                            isClosed = true
+                            preciseToken?.let { token ->
+                                preciseToken = null
+                                try { sessionBackend.cancelPrecise(token) } catch (_: Exception) { }
+                            }
+                        }
+                    } else null
                     TranscriptionSession(store, StreamingCorrections(rules), onSegment, decode = { window ->
                         invokeBackend { it.decodePlainWindow(window, model.usesOwnedAudio) }
                     }, decodeWindow = { window ->
                         invokeBackend { it.decodeWindow(window, model.usesOwnedAudio, options) }
-                    }, onClosed = lease::close, onProcessed = onProcessed,
+                    }, precise = preciseDecoder, onClosed = lease::close, onProcessed = onProcessed,
                         decodeSpeakers = if (hasSpeakerDecoder) { window -> invokeBackend { it.transcribeSpeakers(id, window, count, options) } } else null,
                         speakerLabel = { speaker -> speakerLabels.getOrElse(speaker) { unknownSpeaker } },
                         options = options,
