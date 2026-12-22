@@ -1,0 +1,1 @@
+Improves live transcription accuracy with shared seam handling and centered adaptive pause cuts, adds opt-in Precise retranscription for saved audio, and adds core regression tests and CI gates.

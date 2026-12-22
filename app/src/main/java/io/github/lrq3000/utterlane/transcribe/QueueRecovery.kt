@@ -16,7 +16,7 @@ internal class QueueRecovery(private val journal: QueueJournal, private val reco
             val text = target(id)
             if (audio?.let { it.samples > 0 && it.status != "active" && it.status != "discarded" } == true ||
                 (text.length() > 0 && !TranscriptSource.read(text).discarded)) {
-                journal.add(checkpoint.audioId, label, audio?.captureSpeakerRequest ?: (checkpoint.metadata?.speakerLabels == true || audio?.speakerLabels == true), QueueStage.DRAINING, id)
+                journal.add(checkpoint.audioId, label, audio?.captureSpeakerRequest ?: (checkpoint.metadata?.speakerLabels == true || audio?.speakerLabels == true), QueueStage.DRAINING, id, mode = checkpoint.mode)
                 recordings.refreshQueueHold(checkpoint.audioId)
             }
         }

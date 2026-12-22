@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import io.github.lrq3000.utterlane.R
 import io.github.lrq3000.utterlane.UtterlaneApp
+import io.github.lrq3000.utterlane.asr.RecognitionMode
 import io.github.lrq3000.utterlane.asr.TranscriptCompletion
 import io.github.lrq3000.utterlane.asr.TranscriptSource
 import io.github.lrq3000.utterlane.history.*
@@ -192,13 +193,14 @@ internal class TranscriptionQueue(private val app: UtterlaneApp) {
         } finally { archive.close() }
     }
 
-    fun retry(audio: String, speakers: Boolean, modelId: String? = null, accepted: (String) -> Unit = {}) {
+    fun retry(audio: String, speakers: Boolean, modelId: String? = null,
+              mode: RecognitionMode = RecognitionMode.STANDARD, accepted: (String) -> Unit = {}) {
         if (isQuitting) return
         trackPublication(app.applicationScope.launch {
             init.await()
             try {
                 val job = withContext(Dispatchers.IO) {
-                    registerRetry(audio, speakers, modelId).also { refresh() }
+                    registerRetry(audio, speakers, modelId, mode = mode).also { refresh() }
                 }
                 wake()
                 if (!isQuitting) accepted(job.id)
@@ -206,8 +208,9 @@ internal class TranscriptionQueue(private val app: UtterlaneApp) {
         })
     }
 
-    private fun registerRetry(audio: String, speakers: Boolean, modelId: String?, previous: String? = null): QueueRecord =
-        retries.add(audio, speakers, modelId, app.getString(R.string.dialog_title), previous)
+    private fun registerRetry(audio: String, speakers: Boolean, modelId: String?, previous: String? = null,
+                              mode: RecognitionMode = RecognitionMode.STANDARD): QueueRecord =
+        retries.add(audio, speakers, modelId, app.getString(R.string.dialog_title), previous, mode)
 
     private fun command(withDisposition: Boolean = false, action: suspend () -> Unit): Job =
         app.applicationScope.launch {
@@ -248,7 +251,7 @@ internal class TranscriptionQueue(private val app: UtterlaneApp) {
             if (before.stage !in setOf(QueueStage.WAITING, QueueStage.PROCESSING, QueueStage.PAUSED, QueueStage.STOPPED)) return@command
             if (!stopFile(id)) return@command
             val next = withContext(Dispatchers.IO) {
-                registerRetry(before.audio, before.speakers, journal.find(id)?.modelId ?: before.modelId, previous = id).also { refresh() }
+                registerRetry(before.audio, before.speakers, journal.find(id)?.modelId ?: before.modelId, previous = id, mode = before.mode).also { refresh() }
             }
             wake(); open(next.id)
         }.invokeOnCompletion { restarts.release(id) }
@@ -384,7 +387,7 @@ internal class TranscriptionQueue(private val app: UtterlaneApp) {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T = TranscriptionDialogModel(app,
                     DialogInput(audioId = row.audio, automatic = true, fileOptions = FileTranscriptionOptions(row.speakers), queueId = row.id,
-                        modelId = row.modelId)) as T
+                        modelId = row.modelId, mode = row.mode)) as T
             })[TranscriptionDialogModel::class.java]
             worker = model
             model.awaitOperation()
@@ -464,7 +467,7 @@ internal fun QueueRecord.reviewInput(saved: TranscriptEntry?, file: File?, entry
     transcriptId = saved?.id, transcriptPath = file?.absolutePath, transcriptOrigin = false, modelId = modelId,
     metadata = saved?.let(::TranscriptMetadata) ?: entry?.let(::TranscriptMetadata), fileOptions = FileTranscriptionOptions(speakers),
     recovered = stage == QueueStage.FAILED, queueId = id, pausedSamples = resumeSamples.takeIf { checkpointed && canContinue },
-    unfinishedQueueView = !stage.reviewable || stage == QueueStage.STOPPED && canContinue)
+    unfinishedQueueView = !stage.reviewable || stage == QueueStage.STOPPED && canContinue, mode = mode)
 
 /** A teardown before Stop can suppress handoff after a preview already started registration. Complete that exact row after its writer exits; do not start a new producer. */
 internal suspend fun afterCapturePublication(registering: Deferred<Unit>?, handoff: Deferred<Boolean>?, complete: suspend () -> Unit) {

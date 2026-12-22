@@ -380,6 +380,7 @@
     <string name="dialog_retained_info">This audio is saved in history and follows its retention policy.</string>
     <string name="dialog_retranscribe">Re-transcribe</string>
     <string name="dialog_same_model">With the same model</string>
+    <string name="dialog_precise_model">With Precise</string>
     <string name="dialog_current_model">With the model selected in Settings</string>
     <string name="dialog_save_audio">Save audio</string>
     <string name="dialog_save_history">Save to history — keep forever</string>

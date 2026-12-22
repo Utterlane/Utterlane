@@ -110,7 +110,7 @@ class CrispEngineStaticBoundaryTest(unittest.TestCase):
         self.assertNotRegex(header, r"\b(?:struct\s+)?parakeet_context\b")
         self.assertIn("extern \"C\"", header)
         self.assertRegex(header, r"#define\s+UTTERLANE_ENGINE_API_VERSION_MAJOR\s+UINT32_C\(1\)")
-        self.assertRegex(header, r"#define\s+UTTERLANE_ENGINE_API_VERSION_MINOR\s+UINT32_C\(0\)")
+        self.assertRegex(header, r"#define\s+UTTERLANE_ENGINE_API_VERSION_MINOR\s+UINT32_C\(2\)")
         self.assertIn("UTTERLANE_ENGINE_API_VERSION ((UTTERLANE_ENGINE_API_VERSION_MAJOR << 16) | UTTERLANE_ENGINE_API_VERSION_MINOR)", header)
         patterns = {
             "parakeet": r"#define\s+UTTERLANE_ENGINE_CAPABILITY_PARAKEET\s+\(UINT64_C\(1\)\s*<<\s*0\)",
@@ -135,6 +135,10 @@ class CrispEngineStaticBoundaryTest(unittest.TestCase):
             "utterlane_engine_last_error",
             "utterlane_parakeet_open",
             "utterlane_parakeet_transcribe",
+            "utterlane_parakeet_transcribe_local",
+            "utterlane_parakeet_stream_open",
+            "utterlane_parakeet_stream_push",
+            "utterlane_parakeet_stream_close",
             "utterlane_session_open",
             "utterlane_session_transcribe",
             "utterlane_speaker_stream_open",

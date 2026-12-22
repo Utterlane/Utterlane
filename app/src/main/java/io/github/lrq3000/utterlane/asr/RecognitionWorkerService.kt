@@ -20,8 +20,17 @@ internal object RecognitionProtocol {
     const val RESULT = 6
     const val PROGRESS = 7
     const val FINISH_SPEAKERS = 8
+    const val PRECISE_BEGIN = 9
+    const val PRECISE_PUSH = 10
+    const val PRECISE_FINISH = 11
+    const val PRECISE_CANCEL = 12
+    const val STREAM_BEGIN = 13
+    const val STREAM_PUSH = 14
+    const val STREAM_FINISH = 15
+    const val STREAM_CANCEL = 16
     const val PROCESS_SUFFIX = ":recognition"
     const val MAX_SAMPLES = 192000
+    const val MAX_PRECISE_SAMPLES = 19200000
 }
 
 /** Native ownership boundary: terminating this private process cannot corrupt the UI heap. */
@@ -34,11 +43,24 @@ class RecognitionWorkerService : Service() {
     // reporter itself synchronizes and ignores every callback after close.
     @Volatile private var activeProgress: RecognitionProgressReporter? = null
     internal class SpeakerSession(val processor: DiarizedWindowProcessor, val count: Int, val options: RuntimeOptions)
+    private class PreciseSession(val chunks: MutableList<ShortArray> = ArrayList(), var samples: Long = 0)
     private val speakerSessions = mutableMapOf<Long, SpeakerSession>()
+    private val preciseSessions = mutableMapOf<Long, PreciseSession>()
+    private val streamSessions = mutableMapOf<Long, Long>()
+    private var nextPreciseSession = 1L
+    private var nextStreamSession = 1L
     private val messenger by lazy { Messenger(Handler(Looper.getMainLooper()) { message ->
-        if (message.what == RecognitionProtocol.END_SESSION) {
+        if (message.what == RecognitionProtocol.END_SESSION || message.what == RecognitionProtocol.PRECISE_CANCEL ||
+            message.what == RecognitionProtocol.STREAM_CANCEL) {
             val session = message.data.getLong("session")
-            executor.execute { speakerSessions.remove(session)?.processor?.close() }
+            val operation = message.what
+            executor.execute {
+                when (operation) {
+                    RecognitionProtocol.PRECISE_CANCEL -> preciseSessions.remove(session)
+                    RecognitionProtocol.STREAM_CANCEL -> streamSessions.remove(session)?.let { handle -> backend?.cancelStream(handle) }
+                    else -> speakerSessions.remove(session)?.processor?.close()
+                }
+            }
             return@Handler true
         }
         val reply = message.replyTo ?: return@Handler true
@@ -63,6 +85,12 @@ class RecognitionWorkerService : Service() {
                     when (operation) {
                         RecognitionProtocol.LOAD -> load(data.getString("model"), OptionsCodec.fromBundle(requireNotNull(data.getBundle("options"))))
                         RecognitionProtocol.DECODE -> decode(data)
+                        RecognitionProtocol.PRECISE_BEGIN -> beginPrecise()
+                        RecognitionProtocol.PRECISE_PUSH -> pushPrecise(data)
+                        RecognitionProtocol.PRECISE_FINISH -> finishPrecise(data)
+                        RecognitionProtocol.STREAM_BEGIN -> beginStream()
+                        RecognitionProtocol.STREAM_PUSH -> pushStream(data)
+                        RecognitionProtocol.STREAM_FINISH -> finishStream(data)
                         RecognitionProtocol.SPEAKERS -> speakers(data)
                         RecognitionProtocol.FINISH_SPEAKERS -> finishSpeakers(data)
                         else -> error("Unknown recognition operation")
@@ -117,6 +145,7 @@ class RecognitionWorkerService : Service() {
             // request on every call, so its first request's reporter cannot leak.
             backend = object : RecognitionBackend by candidate {
                 override fun transcribeWindow(samples: ShortArray) = transcribe(candidate, samples, "asr")
+                override fun transcribePrecise(samples: ShortArray) = transcribePrecise(candidate, samples, "precise")
             }
             textOnly = model.usesOwnedAudio
         } catch (failure: Throwable) { candidate.close(); throw failure }
@@ -132,6 +161,82 @@ class RecognitionWorkerService : Service() {
         return try {
             candidate.transcribeWindow(samples).also { progress.completeStage("${stage}_complete") }
         } finally { progress.endCallback(stage); candidate.setProgressListener { _, _ -> } }
+    }
+
+    private fun transcribePrecise(candidate: RecognitionBackend, samples: ShortArray, stage: String): WindowResult {
+        val progress = checkNotNull(activeProgress)
+        progress.stage(stage)
+        candidate.setProgressListener(progress.callback(stage))
+        return try {
+            candidate.transcribePrecise(samples).also { progress.completeStage("${stage}_complete") }
+        } finally {
+            progress.endCallback(stage)
+            candidate.setProgressListener { _, _ -> }
+        }
+    }
+
+    private fun beginPrecise(): Bundle {
+        checkNotNull(backend) { "Model is not loaded" }
+        val session = nextPreciseSession++
+        preciseSessions[session] = PreciseSession()
+        return Bundle().apply { putLong("session", session) }
+    }
+
+    private fun pushPrecise(data: Bundle): Bundle {
+        val session = data.getLong("session")
+        val accumulator = preciseSessions[session] ?: error("Precise session is closed")
+        val pcm = readPcm(data)
+        check(accumulator.samples + pcm.size <= RecognitionProtocol.MAX_PRECISE_SAMPLES) {
+            "Precise transcription is limited to 20 minutes"
+        }
+        accumulator.chunks += pcm
+        accumulator.samples += pcm.size
+        return Bundle()
+    }
+
+    private fun finishPrecise(data: Bundle): Bundle {
+        val session = data.getLong("session")
+        val accumulator = preciseSessions.remove(session) ?: error("Precise session is closed")
+        require(accumulator.samples in 1..RecognitionProtocol.MAX_PRECISE_SAMPLES.toLong()) { "Precise session has no audio" }
+        val pcm = ShortArray(accumulator.samples.toInt())
+        var offset = 0
+        for (chunk in accumulator.chunks) {
+            chunk.copyInto(pcm, offset)
+            offset += chunk.size
+        }
+        val result = transcribePrecise(checkNotNull(backend) { "Model is not loaded" }, pcm, "precise")
+        check(result.tokens.size == result.timestamps.size && result.tokens.size <= 131072) { "Invalid native result size" }
+        check((result.text?.length ?: 0) <= 128000) { "Transcription result exceeds IPC budget" }
+        return Bundle().apply {
+            putStringArray("tokens", result.tokens)
+            putFloatArray("timestamps", result.timestamps)
+            putFloatArray("ends", result.ends)
+            putString("text", result.text)
+        }
+    }
+
+    private fun beginStream(): Bundle {
+        val candidate = checkNotNull(backend) { "Model is not loaded" }
+        val handle = candidate.openStream()
+        val session = nextStreamSession++
+        streamSessions[session] = handle
+        return Bundle().apply { putLong("session", session) }
+    }
+
+    private fun pushStream(data: Bundle): Bundle {
+        val session = data.getLong("session")
+        val handle = streamSessions[session] ?: error("Streaming session is closed")
+        val update = checkNotNull(backend) { "Model is not loaded" }.pushStream(handle, readPcm(data))
+        check(update.text.length <= 128000) { "Transcription result exceeds IPC budget" }
+        return Bundle().apply { putString("text", update.text); putLong("stable", update.stableSamples) }
+    }
+
+    private fun finishStream(data: Bundle): Bundle {
+        val session = data.getLong("session")
+        val handle = streamSessions.remove(session) ?: error("Streaming session is closed")
+        val text = checkNotNull(backend) { "Model is not loaded" }.finishStream(handle)
+        check(text.length <= 128000) { "Transcription result exceeds IPC budget" }
+        return Bundle().apply { putString("text", text) }
     }
 
     private fun decode(data: Bundle): Bundle {
@@ -258,7 +363,15 @@ class RecognitionWorkerService : Service() {
     override fun onDestroy() {
         // No unsafe free concurrent with JNI. Normally the client kills this
         // worker on unload; if Android unbinds it, serialize cleanup after work.
-        executor.execute { speakerSessions.values.forEach { it.processor.close() }; speakerSessions.clear(); backend?.close(); backend = null }
+        executor.execute {
+            speakerSessions.values.forEach { it.processor.close() }
+            speakerSessions.clear()
+            preciseSessions.clear()
+            streamSessions.values.forEach { handle -> backend?.cancelStream(handle) }
+            streamSessions.clear()
+            backend?.close()
+            backend = null
+        }
         executor.shutdown()
         super.onDestroy()
     }

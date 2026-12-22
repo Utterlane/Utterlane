@@ -122,6 +122,10 @@ Focus a text field, tap the microphone on the keyboard's mic, floating mic or us
 
 Read the [privacy policy](PRIVACY_POLICY.md) for permissions and retention details.
 
+## Deliberate non-goals
+
+- **Arbitrary proper-name spelling.** Speech models cannot reliably infer the spelling of unique project names, handles or personal names that were absent from their training data; even a human transcriber needs the intended spelling. Utterlane does not add pipeline special cases or benchmark workarounds for these words. Use **Settings → Word Corrections** for recurring names, or choose another compatible model when standard vocabulary differs.
+
 ## Documentation
 
 - [Core values](CORE_VALUES.md): the product principles guiding responsiveness,

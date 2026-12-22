@@ -55,6 +55,8 @@ adb -s YOUR_DEVICE_SERIAL shell am instrument -w \
   io.github.lrq3000.utterlane.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
+The model-free core regression gate for transcription and speaker labeling is part of both commands. The Python suite includes the benchmark seam/segmenter mirror, the 20/30-second diagnostic stream probe plan and facade stream geometry checks in `tools/tests/test_transcription_quality_probe.py` and `tools/tests/test_crisp_engine_facade.py`; the JVM suite includes `CoreTranscriptionRegressionTest`, `SeamReconcilerTest`, `AudioSegmenterPauseTest`, `PreciseRecognitionTest`, `ContinuousRecognitionTest`, the `Diarized*`/`SpeakerTimelineTest` suites and existing long-session pipeline tests. Add a short, non-redundant regression test for every accuracy, speed or robustness behavior change; keep model-backed probes in the benchmark/QA tools.
+
 Integration tests involving recognition require the appropriate local models
 and speech fixtures; see the [QA notes](qa/README.md). Use normal incremental
 builds rather than clearing build caches for every test run.
@@ -84,7 +86,7 @@ are also included in the APK.
 
 CrispASR remains bundled in the APK and built from the pinned sources prepared by `python tools/prepare_native.py`; it is not downloaded or swapped at runtime. `app/src/main/cpp/CMakeLists.txt` builds the adapter as the static `utterlane_engine` target and links it into `libutterlane_crisp.so`. Only `utterlane_engine.cpp` includes CrispASR headers (`parakeet.h`, `crispasr_session.h`, `nemotron3_diar.h`) or calls upstream symbols, including the adapted `utterlane_n3d_*` calls and the pinned `crispasr_open_params_v1` layout. The JNI files `crisp_jni.cpp` and `crisp_session_jni.cpp` include only `utterlane_engine.h`, `jni_text.h` and `crisp_jni_common.h`; `utterlane_crisp` does not inherit CrispASR include directories from the engine target.
 
-`utterlane_engine.h` is Utterlane's versioned C ABI (currently API 1.0) with opaque Parakeet, session, result, streaming-diarization and chunk handles, runtime API version, identity and capability queries, and explicit ownership and error reporting. It covers direct Parakeet loading and token timestamps, generic CrispASR sessions with explicit backend names such as `cohere_v2`, codec companion paths, progress callbacks and word timestamps, and streaming Nemotron diarization with cache, FIFO and update options plus completed-work callbacks. Both `crisp_jni_common.h` and each facade open check the required API version and all three capability bits before opening a model; an incompatible engine fails with a clear error and never falls back to a silent model or backend substitution. Backend and catalog policy stays in `ModelCatalog`, not in the facade.
+`utterlane_engine.h` is Utterlane's versioned C ABI (currently API 1.2) with opaque Parakeet, stream, session, result, streaming-diarization and chunk handles, runtime API version, identity and capability queries, and explicit ownership and error reporting. It covers direct Parakeet loading and token timestamps, whole-recording local-attention decoding with stage progress, incremental live Parakeet streaming with conservative stable-sample reporting, generic CrispASR sessions with explicit backend names such as `cohere_v2`, codec companion paths, progress callbacks and word timestamps, and streaming Nemotron diarization with cache, FIFO and update options plus completed-work callbacks. Both `crisp_jni_common.h` and each facade open check the required API version and all three capability bits before opening a model; an incompatible engine fails with a clear error and never falls back to a silent model or backend substitution. Backend and catalog policy stays in `ModelCatalog`, not in the facade.
 
 Compatibility and boundary checks run without a device or model as part of `python tools/run_python_tests.py`: `tools/tests/test_crisp_engine_facade.py` compiles the public header as C11 and the adapter against fixture upstream implementations with a host C++17 compiler, exercises version, capability, error, ownership, callback and close behavior, compiles the adapter against the prepared pinned headers when present, and statically verifies CMake target isolation and JNI version-contract use. The host check uses an available system C/C++ compiler and does not download additional tools.
 
@@ -149,6 +151,16 @@ an offline model**, with context around bounded windows of at most 12 seconds pe
 inference call. This is segment-by-segment output, not a promise of instantaneous
 word-by-word results. Latency depends on pauses, model, and device speed;
 recognition near segment boundaries can differ from a single whole-recording pass.
+Saved audio can be re-transcribed with the opt-in **With Precise** action, which
+runs one whole-recording local-attention Parakeet decode in the isolated
+recognition worker, reports encode and decode progress, and keeps the original
+transcript and audio unchanged. Precise is limited to 20 minutes and does not
+support speaker labeling; speaker-labeled sessions stay on the Standard path.
+Direct CrispASR Parakeet live dictation remains on the bounded-window schedule.
+An experimental native incremental stream (6-second encoded chunks, 2-second
+overlap, 2-second commit holdback) is present behind
+`NATIVE_LIVE_STREAMING_ENABLED = false`: the search-2026 host benchmark measured
+severe omissions and slower inference, so it is not enabled for live use.
 
 The consolidated optimization record, including cross-platform status and measurements, is [performance.md](performance.md).
 

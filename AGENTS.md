@@ -23,6 +23,10 @@ direction, covering product decisions, architecture, UI/UX, and optimization.
   reviewing a change, and seek an approach that preserves them. Existing behavior
   is not a reason to perpetuate a conflict with the intended direction.
 
+## Mandatory: Read and Maintain Known Issues
+
+Before starting any task, agents **must read [KNOWN_ISSUES.md](KNOWN_ISSUES.md) in full** alongside [CORE_VALUES.md](CORE_VALUES.md) and [COMMON_PITFALLS.md](COMMON_PITFALLS.md), and apply it when planning, implementing, reviewing, and verifying changes. It is the shared record of unresolved user-visible limitations and the current mitigation direction. Update it whenever a verified issue is fixed, reclassified, or superseded; keep entries concise and link authoritative QA evidence, tests, or commits instead of duplicating them.
+
 ## Repository Checkout and Worktree Policy
 
 The canonical root checkout (the primary repository checkout whose `.git` is the common Git directory) must remain checked out on `main` at all times. Agents must not move the root to a feature, PR, CI, release, or detached branch, even temporarily; branch creation, feature edits, builds, commits, and feature tests belong in a linked worktree under `.worktrees/<branch-topic>` created from the verified `main` or `origin/main` tip, never from a stale or unrelated current `HEAD`. Every linked worktree holds a non-default branch, is named from that branch's topic, and must never be named `main`, `master`, or `*-main` or check out `main`/`master`. Integration into `main` happens in the canonical root only when root writes are authorized, or through the authorized PR/forge path otherwise, never in a surrogate `main` worktree. If the root is found on another branch or detached, treat that as drift: pause the affected Git work, preserve existing work and untracked files, and report it for authorized restoration instead of creating a second `main` worktree or continuing on the drifted branch.
@@ -88,6 +92,19 @@ Always run `./gradlew assembleDebug` after significant changes (localization, re
 rm fdroiddata/unsigned/io.github.lrq3000.utterlane_3.apk
 rm fdroiddata/unsigned/io.github.lrq3000.utterlane_3_src.tar.gz
 ```
+
+### Core Regression Tests and CI Gate
+
+Every new non-redundant, short unit test for core transcription and speaker-labeling behavior belongs in the automated suite. Cover accuracy (seam ownership, adaptive pause cuts, Precise mode, dictionary corrections, streamed committed text), speed (bounded window and context work, one decode per window, no repeated whole-history decode, the 20/30-second diagnostic stream probe plan), and robustness (cancellation or failure fallback, malformed native results and speaker probabilities, stable-frontier clamping) for both speech recognition and speaker diarization. Prefer deterministic synthetic PCM, token fixtures and fake engines in the default suite; do not require model weights, a device or network access for unit tests. Add to an existing test class only when the case is genuinely new; create a focused test file for a missing contract instead of duplicating coverage.
+
+Required local checks before merging a PR or preparing a release:
+
+```bash
+python tools/run_python_tests.py
+./gradlew testDebugUnitTest assembleDebug
+```
+
+On Windows use `gradlew.bat`. GitHub Actions runs these gates on pull requests, pushes and releases: `.github/workflows/build_apk.yml` runs the Python and JVM regression suites on every push, pull request and release event, while `.github/workflows/android.yml` runs them in the debug build and before the signed tag release. Do not merge a PR or create a release with a failing Python or JVM test step. The core model-free suites include `CoreTranscriptionRegressionTest`, `SeamReconcilerTest`, `AudioSegmenterPauseTest`, `PreciseRecognitionTest`, `ContinuousRecognitionTest`, `DiarizedWindowProcessorTest`, `DiarizedWindowProcessorOverlapTest`, `DiarizationParityTest`, `DiarizationReferenceShapeTest`, `SpeakerTimelineTest`, `tools/tests/test_transcription_quality_probe.py` and `tools/tests/test_crisp_engine_facade.py`. Model-backed accuracy or device measurements remain separate QA or benchmark runs under `benchmarks/transcription_quality/` and `tools/qa/`; do not present them as unit tests or skip the model-free gate in their favor.
 
 ### Worktree and Build Artifact Hygiene
 
@@ -411,8 +428,7 @@ Check current Google Play requirements before publishing Utterlane; old testing
 milestones and distribution claims do not transfer to the new application ID.
 
 ### Known Issues
-- Vanadium browser doesn't handle voice input results (browser bug, not fixable on our side)
-- AOSP keyboard has no voice input support (use HeliBoard instead)
+See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for the tracked known issues and current mitigation status.
 
 ### Localization
 The user interface has been machine-translated into 23 languages. If you spot translation errors or awkward phrasing, please open a pull request.
