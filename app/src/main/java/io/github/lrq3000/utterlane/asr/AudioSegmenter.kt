@@ -45,10 +45,21 @@ class AudioSegmenter(
     private var quietSamples = 0
     private var finished = false
 
+    // Adaptive pause floor: 20 ms peak blocks in a rolling one-second window.
+    // A relative threshold is used only when the window contains both loud
+    // speech and a clearly quieter background; constant loud speech must never
+    // turn into a pause merely because every recent block is equally loud.
+    private val blockSamples = maxOf(1, sampleRate / 50)
+    private val recentBlocks = ArrayDeque<Int>()
+    private var blockPeak = 0
+    private var blockFilled = 0
+    private var quietThreshold = amplitude
+
     suspend fun accept(samples: ShortArray) {
         check(!finished)
         for (sample in samples) {
             buffer[size++] = sample
+            observeLevel(sample)
             val end = start + size
             considerBoundary(sample, end)
             while (boundary != null && end >= checkNotNull(boundary) + rightContext) emit(checkNotNull(boundary))
@@ -91,12 +102,38 @@ class AudioSegmenter(
         }
     }
 
+    private fun observeLevel(sample: Short) {
+        val magnitude = abs(sample.toInt())
+        if (magnitude > blockPeak) blockPeak = magnitude
+        blockFilled++
+        if (blockFilled < blockSamples) return
+        if (recentBlocks.size == 50) recentBlocks.removeFirst() else Unit
+        recentBlocks.addLast(blockPeak)
+        blockPeak = 0
+        blockFilled = 0
+        var low = Int.MAX_VALUE
+        var high = 0
+        for (peak in recentBlocks) {
+            if (peak < low) low = peak
+            if (peak > high) high = peak
+        }
+        quietThreshold = if (low > 0 && high >= low * 2) maxOf(amplitude, low * 2) else amplitude
+    }
+
     private fun considerBoundary(sample: Short, end: Long) {
         if (boundary != null) return
-        quietSamples = if (abs(sample.toInt()) < amplitude) (quietSamples.toLong() + 1).coerceAtMost(silence.toLong()).toInt() else 0
+        quietSamples = if (abs(sample.toInt()) < quietThreshold) (quietSamples.toLong() + 1).coerceAtMost(silence.toLong()).toInt() else 0
         val length = end - ownedStart
         // Energy only chooses a cut; even quiet speech and silence are retained.
-        if (length >= maximum || (length >= minimum && quietSamples >= silence)) boundary = end
+        if (length >= maximum) {
+            boundary = end
+        } else if (length >= minimum && quietSamples >= silence) {
+            // Place a pause cut at the middle of the observed quiet run. The
+            // quiet run is already complete when this branch runs; the owned
+            // interval still has to respect the configured minimum window.
+            val centered = (end - silence / 2).coerceAtLeast(ownedStart + 1)
+            boundary = if (centered - ownedStart >= minimum) centered else end
+        }
     }
 }
 

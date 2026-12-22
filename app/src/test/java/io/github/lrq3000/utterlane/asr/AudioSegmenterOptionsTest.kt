@@ -41,12 +41,13 @@ class AudioSegmenterOptionsTest {
             silenceDurationMs = 200, silenceAmplitude = 500)
         val audio = ShortArray(460) { if (it in 120..145) 400 else 1000 }
         val out = windows(audio, options, 17)
-        assertEquals(140L, out[0].ownedEnd)
-        assertEquals(190, out[0].samples.size)
-        assertEquals(120L, out[1].startSample)
-        assertEquals(340L, out[1].ownedEnd)
+        // Quiet reaches 200 ms at sample 140 and is centered at 130.
+        assertEquals(130L, out[0].ownedEnd)
+        assertEquals(180, out[0].samples.size)
+        assertEquals(110L, out[1].startSample)
+        assertEquals(330L, out[1].ownedEnd)
         assertEquals(270, out[1].samples.size)
-        assertArrayEquals(audio.copyOfRange(120, 390), out[1].samples)
+        assertArrayEquals(audio.copyOfRange(110, 380), out[1].samples)
     }
 
     @Test fun zeroRightContextUsesOrdinaryDeliveryTimingEvenAtExactFinalBoundary(): Unit = runBlocking {
