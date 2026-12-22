@@ -1,4 +1,4 @@
-"""Render submission metadata only for an actual 2.10.0 / 247 release commit.
+"""Render submission metadata only for an actual 2.10.1 / 248 release commit.
 
 The release SHA cannot be embedded in its own commit. Keep the reviewed recipe
 as a template and render the separate fdroiddata file after committing/tagging.
@@ -10,8 +10,8 @@ import subprocess
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "docs/distribution/fdroid/io.github.lrq3000.utterlane.yml.in"
-EXPECTED_VERSION = "2.10.0"
-EXPECTED_CODE = 247
+EXPECTED_VERSION = "2.10.1"
+EXPECTED_CODE = 248
 
 
 class FdroidMetadata:

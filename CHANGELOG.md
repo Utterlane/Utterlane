@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## [2.10.1] - 2026-12-22
+
+### Added
+- Opt-in saved-audio **With Precise** retranscription using one local-attention pass while preserving the original transcript and audio.
+- Canonical `KNOWN_ISSUES.md` and model-free transcription and speaker-labeling regression suites with Python and JVM CI gates for pull requests and releases.
+
+### Changed
+- Shared seam reconciliation and centered adaptive pause cuts improve default live dictation accuracy; seam reconciliation adds no new inference.
+- The experimental native live streaming prototype remains disabled by default after measured accuracy and speed regressions.
+
+### Fixed
+- Streamed recognition progress is clamped to accepted audio so recovery cannot checkpoint beyond captured samples.
+
 ## [2.10.0] - 2026-12-21
 
 ### Changed
