@@ -52,6 +52,7 @@ class DiarizedWindowProcessor(
     // and one incoming IPC window. This is independent of recording duration.
     private val timeline = SpeakerTimeline(count, ((2 * 192000 + waitSamples + historyMs * 16L + 319) / 160).toInt(), options)
     private val pending = ArrayDeque<WindowText.Word>()
+    private val seams = SeamReconciler()
     private var pendingCharacters = 0
     private var origin: Long? = null
     private var fed = 0L
@@ -103,7 +104,9 @@ class DiarizedWindowProcessor(
         val result = backend.transcribeWindow(recognitionWindow.samples)
         val words = when {
             textOnly && result.text != null -> WindowText.alignRawText(result, recognitionWindow, options) ?: rawText(result, recognitionWindow)
-            WindowText.hasTimings(result) -> WindowText.ownedWords(result.tokens, result.timestamps, recognitionWindow, result.ends, options = options)
+            textOnly && WindowText.hasTimings(result) -> WindowText.ownedWords(result.tokens, result.timestamps, recognitionWindow, result.ends, options = options)
+            WindowText.hasTimings(result) -> seams.accept(recognitionWindow, WindowText.candidateWords(
+                result.tokens, result.timestamps, recognitionWindow, result.ends, options = options))
             else -> rawText(result, recognitionWindow)
         }
         val output = SpanCollector()

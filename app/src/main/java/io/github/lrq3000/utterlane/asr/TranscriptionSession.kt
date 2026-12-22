@@ -21,9 +21,11 @@ class TranscriptionSession(
     private val speakerStart: suspend () -> Boolean = { true },
     private val onSpeakersBypassed: () -> Unit = {},
     private val checkpointFileWindows: Boolean = false,
-    private val speakerNativeLookahead: Boolean = true
+    private val speakerNativeLookahead: Boolean = true,
+    private val decodeWindow: (suspend (AudioWindow) -> WindowDecode)? = null,
 ) : java.io.Closeable {
     private var speakerText = if (decodeSpeakers != null && speakerRequested == null) SpeakerText(corrections, speakerLabel) else null
+    private val seam = SeamReconciler()
     private var newParagraph = false
     private var bypassReported = false
     // Punctuation-only speaker output has no header. This records a committed
@@ -47,8 +49,11 @@ class TranscriptionSession(
             if (!mayContinue()) return@AudioSegmenter
             formatSpeakerSpans(formatter, spans)
         } else {
-            val text = decode(window)
+            val decoded = decodeWindow?.invoke(window) ?: WindowDecode(text = decode(window))
             if (!mayContinue()) return@AudioSegmenter
+            val text = decoded.candidates?.let { candidates ->
+                seam.accept(window, candidates).joinToString("") { it.text }.trim()
+            } ?: decoded.text.orEmpty()
             SpeakerText.Emission(corrections.accept(text), false)
         }
         if (checkpointFileWindows && !requiresSpeakerDrain) {
@@ -109,6 +114,7 @@ class TranscriptionSession(
         // Flush the previous mode's native lookahead and dictionary tail before opening a fresh formatter or emitting plain text.
         drainMode()
         if (!mayContinue()) return
+        seam.reset()
         newParagraph = store.bytes > 0
         val latest = speakerRequested.invoke()
         speakerText = if (latest && (requested || speakerStart()) && speakerRequested.invoke())

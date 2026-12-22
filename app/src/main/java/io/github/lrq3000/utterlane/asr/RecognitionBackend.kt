@@ -6,6 +6,9 @@ import io.github.lrq3000.utterlane.settings.RuntimeOptions
 data class WindowResult(val tokens: Array<String>, val timestamps: FloatArray, val text: String? = null,
                         val ends: FloatArray = floatArrayOf())
 
+/** One window decode; timestamped overlap models yield candidates for the shared seam join. */
+data class WindowDecode(val text: String? = null, val candidates: List<WindowText.Word>? = null)
+
 /** Backends expose the same bounded, timestamped contract to every input path. */
 interface RecognitionBackend : Closeable {
     /** Load/warm-up is separate so a published candidate can be aborted during preparation. */
@@ -29,4 +32,21 @@ internal fun RecognitionBackend.decodePlainWindow(window: AudioWindow, ownedAudi
         (window.ownedEnd - window.startSample).toInt()) else window.samples
     val result = transcribeWindow(pcm)
     return result.text ?: WindowText.select(result.tokens, result.timestamps, window)
+}
+
+/**
+ * Decode once and retain either raw text (disjoint-owned/untimed models) or all
+ * timestamped candidate words (overlap models) for the shared seam join.
+ */
+internal fun RecognitionBackend.decodeWindow(
+    window: AudioWindow, ownedAudioOnly: Boolean, options: RuntimeOptions = RuntimeOptions(),
+): WindowDecode {
+    val pcm = if (ownedAudioOnly) window.samples.copyOfRange((window.ownedStart - window.startSample).toInt(),
+        (window.ownedEnd - window.startSample).toInt()) else window.samples
+    val result = transcribeWindow(pcm)
+    if (!ownedAudioOnly && WindowText.hasTimings(result)) {
+        return WindowDecode(candidates = WindowText.candidateWords(
+            result.tokens, result.timestamps, window, result.ends, options = options))
+    }
+    return WindowDecode(text = result.text ?: WindowText.select(result.tokens, result.timestamps, window))
 }

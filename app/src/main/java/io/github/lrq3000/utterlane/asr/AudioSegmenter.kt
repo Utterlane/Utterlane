@@ -156,10 +156,14 @@ object WindowText {
         for (word in ownedWords(tokens, timestamps, window, sampleRate = sampleRate)) consume(word.text, word.start)
     }
 
-    /** Native ends take precedence. Only inferred intervals use the configurable cap (default 400 ms). */
-    fun ownedWords(tokens: Array<String>, timestamps: FloatArray, window: AudioWindow,
-                   ends: FloatArray = floatArrayOf(), sampleRate: Int = 16000,
-                   options: RuntimeOptions = RuntimeOptions()): List<Word> {
+    /**
+     * Group subword tokens into every word in the window, including context
+     * words outside the owned range. Seam reconciliation needs both sides of a
+     * cut to compare hypotheses before deciding ownership.
+     */
+    fun candidateWords(tokens: Array<String>, timestamps: FloatArray, window: AudioWindow,
+                       ends: FloatArray = floatArrayOf(), sampleRate: Int = 16000,
+                       options: RuntimeOptions = RuntimeOptions()): List<Word> {
         require(tokens.size == timestamps.size) { "Recognizer did not return token timestamps" }
         val words = mutableListOf<Word>()
         val word = StringBuilder()
@@ -184,13 +188,19 @@ object WindowText {
         }
         flush()
         val audioEnd = window.startSample + window.samples.size
-        return words.mapIndexedNotNull { index, item ->
-            if (item.start < window.ownedStart || item.start >= window.ownedEnd) null else {
-                val next = words.getOrNull(index + 1)?.start ?: audioEnd
-                val inferred = minOf(next, item.start + sampleRate.toLong() * options.wordFallbackMs / 1000)
-                item.copy(end = (if (item.end > item.start) item.end else inferred)
-                    .coerceIn(item.start, audioEnd))
-            }
+        return words.mapIndexed { index, item ->
+            val next = words.getOrNull(index + 1)?.start ?: audioEnd
+            val inferred = minOf(next, item.start + sampleRate.toLong() * options.wordFallbackMs / 1000)
+            item.copy(end = (if (item.end > item.start) item.end else inferred)
+                .coerceIn(item.start, audioEnd))
         }
     }
+
+    /** Native ends take precedence. Only inferred intervals use the configurable cap (default 400 ms). */
+    fun ownedWords(tokens: Array<String>, timestamps: FloatArray, window: AudioWindow,
+                   ends: FloatArray = floatArrayOf(), sampleRate: Int = 16000,
+                   options: RuntimeOptions = RuntimeOptions()): List<Word> =
+        candidateWords(tokens, timestamps, window, ends, sampleRate, options).filter {
+            it.start >= window.ownedStart && it.start < window.ownedEnd
+        }
 }

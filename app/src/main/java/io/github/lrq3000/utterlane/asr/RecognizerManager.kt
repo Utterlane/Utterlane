@@ -395,6 +395,8 @@ class RecognizerManager(
                         withSessionBackend(expected, id, options, capture, progressOwner, lease, action)
                     TranscriptionSession(store, StreamingCorrections(rules), onSegment, decode = { window ->
                         invokeBackend { it.decodePlainWindow(window, model.usesOwnedAudio) }
+                    }, decodeWindow = { window ->
+                        invokeBackend { it.decodeWindow(window, model.usesOwnedAudio, options) }
                     }, onClosed = lease::close, onProcessed = onProcessed,
                         decodeSpeakers = if (hasSpeakerDecoder) { window -> invokeBackend { it.transcribeSpeakers(id, window, count, options) } } else null,
                         speakerLabel = { speaker -> speakerLabels.getOrElse(speaker) { unknownSpeaker } },
